@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { choreStatusCounts } from './choreStatusCounts';
+import { choreStatusBucket, choreStatusCounts } from './choreStatusCounts';
 
 const TZ = 'America/Los_Angeles';
 // 2026-11-07 12:00 in Los Angeles (UTC-8 after DST ends)
@@ -80,5 +80,23 @@ describe('choreStatusCounts', () => {
       TZ,
     );
     expect(counts).toEqual({ done: 1, dueSoon: 1, overdue: 1 });
+  });
+});
+
+describe('choreStatusBucket', () => {
+  const today = new Date('2026-07-01T12:00:00.000Z');
+  const tz = 'UTC';
+
+  it.each([
+    ['done for a chore completed today', '2026-07-01T00:00:00.000Z', 7, 'done'],
+    ['dueSoon for an orange chore', '2026-06-29T00:00:00.000Z', 2, 'dueSoon'],
+    ['overdue for a red chore', '2026-06-01T00:00:00.000Z', 7, 'overdue'],
+    ['null for a green chore completed earlier', '2026-06-30T00:00:00.000Z', 30, null],
+    ['null for a frequency 0 chore', '2026-06-20T00:00:00.000Z', 0, null],
+    ['null for a future completion date', '2026-07-03T00:00:00.000Z', 7, null],
+  ] as const)('returns %s', (_label, completed, frequency, expected) => {
+    expect(choreStatusBucket({ dateLastCompleted: new Date(completed), frequency }, today, tz)).toBe(
+      expected,
+    );
   });
 });
