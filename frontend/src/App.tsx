@@ -7,6 +7,7 @@ import AdminPanel from './components/admin/AdminPanel';
 import ChoresView from './components/chore/ChoresView';
 import StatusBanner from './components/common/StatusBanner';
 import { apiFetch, setCurrentHouseholdId } from './utils/api';
+import { useIdleReset } from './hooks/useIdleReset';
 import { clearChoresCache } from './cache/choresCache';
 
 type Membership = {
@@ -315,6 +316,26 @@ function Layout({ isAdmin, onHouseholdRevoked }: LayoutProps) {
     setSelectedRoom(room);
     navigate('/');
   }
+
+  // After a stretch with no user input, return to the default view: All rooms, no query and no
+  // status filter. It runs on every device, never while a modal dialog is open (the hook's probe
+  // holds it), and app-driven events such as the live-refresh poll don't count as input. It
+  // never navigates (so not handleSelectRoom), and it blurs only the chore search input, so the
+  // soft keyboard closes; no other focused element is touched.
+  function handleIdle() {
+    if (statusFilter === null && selectedRoom === 'all' && searchQuery === '') return;
+    setStatusFilter(null);
+    setSelectedRoom('all');
+    setSearchQuery('');
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLInputElement &&
+      active.matches('input[type="search"][aria-label="Search chores"]')
+    ) {
+      active.blur();
+    }
+  }
+  useIdleReset({ onIdle: handleIdle });
 
   return (
     <div className="flex flex-col min-h-dvh">
