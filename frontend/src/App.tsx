@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, Outlet, useOutletContext, useNavigate } from 'react-router-dom';
 import type { Room, SwipeStyle } from '@customTypes/SharedTypes';
+import type { StatusBucket } from '@utils/choreStatusCounts';
 import NavBar from './components/nav/NavBar';
 import AdminPanel from './components/admin/AdminPanel';
 import ChoresView from './components/chore/ChoresView';
@@ -284,6 +285,8 @@ type LayoutContext = {
   reloadRooms: () => void;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
+  statusFilter: StatusBucket | null;
+  onStatusFilterChange: (status: StatusBucket | null) => void;
 };
 
 type LayoutProps = {
@@ -296,6 +299,8 @@ function Layout({ isAdmin, onHouseholdRevoked }: LayoutProps) {
   const [selectedRoom, setSelectedRoom] = useState('all');
   // Lives here (not in ChoresView) so it survives /admin navigation; never persisted.
   const [searchQuery, setSearchQuery] = useState('');
+  // Like the query, lives here so it survives /admin navigation; never persisted.
+  const [statusFilter, setStatusFilter] = useState<StatusBucket | null>(null);
   // Render-time state adjustment: a rooms reload that drops the selected room (including one that
   // returns no rooms at all) falls back to All. It is conditional, so it settles in one extra render.
   if (selectedRoom !== 'all' && !rooms.some((room) => String(room.id) === selectedRoom)) {
@@ -323,6 +328,8 @@ function Layout({ isAdmin, onHouseholdRevoked }: LayoutProps) {
             reloadRooms,
             searchQuery,
             onSearchQueryChange: setSearchQuery,
+            statusFilter,
+            onStatusFilterChange: setStatusFilter,
           } satisfies LayoutContext
         }
       />
@@ -341,14 +348,23 @@ function Home({
   onSwipeStyleChange: (swipeStyle: SwipeStyle) => void;
   onHouseholdRevoked: () => void;
 }) {
-  const { selectedRoom, rooms, reloadRooms, searchQuery, onSearchQueryChange } =
-    useOutletContext<LayoutContext>();
+  const {
+    selectedRoom,
+    rooms,
+    reloadRooms,
+    searchQuery,
+    onSearchQueryChange,
+    statusFilter,
+    onStatusFilterChange,
+  } = useOutletContext<LayoutContext>();
   if (!me || !currentMembership) return null;
   return (
     <div className="flex-1 flex flex-col px-4 pt-4 pb-0">
       <ChoresView
         searchQuery={searchQuery}
         onSearchQueryChange={onSearchQueryChange}
+        statusFilter={statusFilter}
+        onStatusFilterChange={onStatusFilterChange}
         householdTimezone={currentMembership.householdTimezone}
         selectedRoom={selectedRoom}
         rooms={rooms}
