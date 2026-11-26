@@ -8,6 +8,11 @@ afterEach(() => {
 });
 
 describe('AddMemberModal', () => {
+  it('is a labelled modal dialog', () => {
+    render(<AddMemberModal onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole('dialog', { name: 'Add Member' })).toHaveAttribute('aria-modal', 'true');
+  });
+
   it('renders the error message when present', () => {
     render(<AddMemberModal onSubmit={vi.fn()} onCancel={vi.fn()} error="Something went wrong" />);
     expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong');

@@ -31,6 +31,7 @@ import {
 import { readChoresCache, writeChoresCache, clearChoresCache } from '../../cache/choresCache';
 import { apiFetch } from '../../utils/api';
 import { getDeviceTimezone } from '@utils/deviceTimezone';
+import { isModalDialogOpen } from '@utils/openDialog';
 import { prefersReducedMotion } from '@utils/prefersReducedMotion';
 import { cityLabel, utcOffsetLabel } from '@utils/timezones';
 
@@ -353,7 +354,7 @@ export default function ChoresView({
       const record = undoRef.current;
       if (!record || record.phase !== step || record.inFlight) return;
       if (modalOpenRef.current) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (isModalDialogOpen()) return;
       const target = event.target;
       if (target instanceof Element) {
         const tag = target.tagName;
