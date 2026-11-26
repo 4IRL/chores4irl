@@ -36,7 +36,8 @@ html {
 }
 
 /* Phones only: the status count strip is sticky top-0 below 640px (sm:static), so keep Tab /
-   scrollIntoView targets clear of it. Keep this breakpoint in sync with the strip's sm:static. */
+   scrollIntoView targets clear of it. Keep this breakpoint in sync with the strip's sm:static, and
+   keep the padding above the strip's 48px height (its h-12 segment buttons). */
 @media (max-width: 639.98px) {
   html {
     scroll-padding-top: 3.5rem;

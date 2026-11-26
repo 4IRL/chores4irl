@@ -86,7 +86,7 @@ function strip() {
 }
 
 function label() {
-  return within(strip()).getByRole('img').getAttribute('aria-label');
+  return within(strip()).getByRole('group').getAttribute('aria-label');
 }
 
 afterEach(async () => {
@@ -261,10 +261,10 @@ describe('ChoresView status count strip', () => {
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
     const overdue = screen.getByTestId('status-count-segment-overdue');
     expect(overdue.style.flex).toBe('2 1 0%');
-    expect(overdue).toHaveClass('min-w-6');
+    expect(overdue).toHaveClass('min-w-12');
     const done = screen.getByTestId('status-count-segment-done');
     expect(done.style.flex).toBe('0 1 0%');
-    expect(done).not.toHaveClass('min-w-6');
+    expect(done).not.toHaveClass('min-w-12');
     expect(done).toBeEmptyDOMElement();
   });
 });
