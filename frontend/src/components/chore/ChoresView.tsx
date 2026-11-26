@@ -4,6 +4,7 @@ import type { Chore, Room, SwipeStyle } from '@customTypes/SharedTypes';
 import { useMidnightClock } from '../../hooks/useMidnightClock';
 import { useRoomFilter } from '../../hooks/useRoomFilter';
 import { useChoreSearch } from '../../hooks/useChoreSearch';
+import { useStatusFilter } from '../../hooks/useStatusFilter';
 import { useIsTouchDevice } from '../../hooks/useIsTouchDevice';
 import { useScrollPastThreshold } from '../../hooks/useScrollPastThreshold';
 import { LIVE_REFRESH_INTERVAL_MS, useChoreRefresh, type RefreshResult } from '../../hooks/useChoreRefresh';
@@ -11,7 +12,7 @@ import ChoreSearchInput from './ChoreSearchInput';
 import ScrollToTopButton from './ScrollToTopButton';
 import StatusCountStrip from '../nav/StatusCountStrip';
 import { applyOrder, snapshotOrder } from '@utils/choreOrder';
-import { choreStatusCounts } from '@utils/choreStatusCounts';
+import { choreStatusCounts, type StatusBucket } from '@utils/choreStatusCounts';
 import ChoreList from './ChoreList';
 import ChoreFormModal from '../form/ChoreFormModal';
 import ConfirmDialog from '../common/ConfirmDialog';
@@ -57,6 +58,9 @@ type ChoresViewProps = {
   // Lifted into App's Layout so the query survives /admin navigation.
   searchQuery?: string;
   onSearchQueryChange?: (query: string) => void;
+  // Lifted into App's Layout so the idle reset can clear it. Undefined = not lifted; null = no filter.
+  statusFilter?: StatusBucket | null;
+  onStatusFilterChange?: (status: StatusBucket | null) => void;
   // Live refresh poll period; 0 disables the poll (tests only). Focus and visibility still trigger.
   refreshIntervalMs?: number;
   // Called once per applied live refresh, so rooms another device added reach the tabs and form.
@@ -66,6 +70,18 @@ type ChoresViewProps = {
 // What a `load()` ended with. 'deferred': a refresh result was dropped because a hold was taken
 // meanwhile; 'superseded': a newer connectivity event won.
 type LoadOutcome = 'fresh' | 'stale' | 'unauthorized' | 'revoked' | 'deferred' | 'superseded';
+
+// Status filter copy: the empty-state noun and the announcer suffix.
+const STATUS_NOUN: Record<StatusBucket, string> = {
+  done: 'chores done today',
+  dueSoon: 'chores due soon',
+  overdue: 'overdue chores',
+};
+const STATUS_SHORT: Record<StatusBucket, string> = {
+  done: 'done today',
+  dueSoon: 'due soon',
+  overdue: 'overdue',
+};
 
 function toChorePayload(input: Omit<Chore, 'id'>): ChorePayload {
   return { ...input, dateLastCompleted: input.dateLastCompleted.toISOString() };
@@ -274,6 +290,8 @@ export default function ChoresView({
   onHouseholdRevoked,
   searchQuery,
   onSearchQueryChange,
+  statusFilter,
+  onStatusFilterChange,
   refreshIntervalMs = LIVE_REFRESH_INTERVAL_MS,
   onRefreshRooms,
 }: ChoresViewProps) {
@@ -447,6 +465,9 @@ export default function ChoresView({
   const [localQuery, setLocalQuery] = useState('');
   const query = searchQuery ?? localQuery;
   const setQuery = onSearchQueryChange ?? setLocalQuery;
+  const [localStatus, setLocalStatus] = useState<StatusBucket | null>(null);
+  const status = statusFilter !== undefined ? statusFilter : localStatus;
+  const setStatus = onStatusFilterChange ?? setLocalStatus;
   // ChoresView's own root — focus hand-off must target THIS view's StatusBanner,
   // not a global `[data-testid="status-banner"]` that could match the App-level
   // switch-error banner when both are mounted at once.
@@ -1146,6 +1167,7 @@ export default function ChoresView({
     clearUndo();
     setIsAddOpen(false);
     setQuery('');
+    setStatus(null);
     mutate<ChoreWire>({
       optimisticApply: () => setChores((prev) => [...prev, { ...input, id: tempId, version: 0 }]),
       request: () =>
@@ -1297,6 +1319,7 @@ export default function ChoresView({
 
   const visibleChores = useRoomFilter(chores, selectedRoom);
   const searchedChores = useChoreSearch(visibleChores, query);
+  const shownChores = useStatusFilter(searchedChores, status, today, householdTimezone);
   const statusCounts = choreStatusCounts(searchedChores, today, householdTimezone);
   const showStrip = hasLoaded && !(isStale && chores.length === 0);
   const trimmedQuery = query.trim();
@@ -1306,12 +1329,16 @@ export default function ChoresView({
   if (searchDisabled && isSearchFocused) setIsSearchFocused(false);
   // Only a touch soft keyboard rides over the results, so only touch devices hide the deck.
   const deckHidden = isTouch && isSearchFocused && !searchDisabled;
-  const noMatchMessage = `No chores match “${trimmedQuery}”${selectedRoom !== 'all' ? ' in this room' : ''}.`;
+  const isFiltering = trimmedQuery !== '' || status !== null;
+  const noun = status ? STATUS_NOUN[status] : 'chores';
+  const roomSuffix = selectedRoom !== 'all' ? ' in this room' : '';
+  const noMatchMessage =
+    trimmedQuery !== '' ? `No ${noun} match “${trimmedQuery}”${roomSuffix}.` : `No ${noun}${roomSuffix}.`;
   let searchStatus = '';
-  if (trimmedQuery !== '' && chores.length > 0) {
+  if (isFiltering && chores.length > 0) {
     searchStatus =
-      searchedChores.length > 0
-        ? `${searchedChores.length} of ${visibleChores.length} chores`
+      shownChores.length > 0
+        ? `${shownChores.length} of ${visibleChores.length} chores${status ? ` · ${STATUS_SHORT[status]}` : ''}`
         : noMatchMessage;
   }
 
@@ -1321,6 +1348,16 @@ export default function ChoresView({
     focusSentinel();
   };
 
+  function handleStatusSelect(bucket: StatusBucket) {
+    if (status === bucket) {
+      // A zero-count segment renders only while active, so clearing it unmounts the focused button.
+      if (statusCounts[bucket] === 0) focusSentinel();
+      setStatus(null);
+    } else {
+      setStatus(bucket);
+    }
+  }
+
   return (
     <div ref={rootRef} className="flex-1 flex flex-col">
       <div
@@ -1329,7 +1366,7 @@ export default function ChoresView({
         tabIndex={-1}
         className="h-0 w-0 overflow-hidden outline-none"
       />
-      {showStrip && <StatusCountStrip counts={statusCounts} />}
+      {showStrip && <StatusCountStrip counts={statusCounts} active={status} onSelect={handleStatusSelect} />}
       {isStale &&
         (online ? (
           <StatusBanner
@@ -1392,15 +1429,18 @@ export default function ChoresView({
                 : "We couldn't reach the server and there's no saved copy on this device. Check your connection — we'll reconnect automatically once you're back online."}
             </p>
           </div>
-        ) : trimmedQuery !== '' && chores.length > 0 && searchedChores.length === 0 ? (
+        ) : isFiltering && chores.length > 0 && shownChores.length === 0 ? (
           <div data-testid="chores-no-match" className="text-center">
             <p className="text-gray-400 text-center py-8 break-words">{noMatchMessage}</p>
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
+                const hadQuery = trimmedQuery !== '';
                 setQuery('');
-                searchInputRef.current?.focus();
+                setStatus(null);
+                if (hadQuery) searchInputRef.current?.focus();
+                else focusSentinel();
               }}
               className="min-h-[44px] px-4 rounded-lg bg-gray-700 hover:bg-gray-600 text-white text-sm"
             >
@@ -1413,7 +1453,7 @@ export default function ChoresView({
           </p>
         ) : (
           <ChoreList
-            chores={applyOrder(searchedChores, orderSnapshot?.ids ?? [])}
+            chores={applyOrder(shownChores, orderSnapshot?.ids ?? [])}
             day={today}
             householdTimezone={householdTimezone}
             isSimulating={false}
