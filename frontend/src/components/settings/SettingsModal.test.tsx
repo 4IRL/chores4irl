@@ -45,7 +45,8 @@ const PROVISIONED: NotificationStatus = {
   topic: 'chores4irl-abc123-all',
   subscriberToken: 'tk_test_abc123',
   username: 'u_abc123',
-  setupUrl: 'https://notifs-setup.4irl.app/?app=chores4irl&user=u_abc123&name=Chores4irl',
+  setupUrl:
+    'https://notifs-setup.4irl.app/?app=chores4irl&user=u_abc123&name=Chores4irl&return=https%3A%2F%2Fchores.4irl.app%2F',
 };
 
 function stubClipboard(writeText: () => Promise<void>) {
