@@ -436,7 +436,8 @@ a request field):
 - Username `u_<hash>` (`ntfyUsername`): one ntfy account per person across **all** 4IRL apps, so it has
   no app id in it. A person already set up through another app only subscribes to this app's topic.
 - `setupUrl`: built by the server in `provisionedStatus` from `NOTIFS_SETUP_BASE_URL` plus
-  `?app=chores4irl&user=u_<hash>&name=Chores4irl`, so the app id has one source. The Settings modal's
+  `?app=chores4irl&user=u_<hash>&name=Chores4irl`, so the app id has one source; `&return=<NOTIFS_RETURN_URL>`
+  is appended when that var is non-empty. The Settings modal's
   "Set up the ntfy app" button and QR code both use it. `NotificationStatus` also carries `server` (the
   `NTFY_BASE_URL` origin), `topic`, `subscriberToken` and `username`.
 
@@ -458,7 +459,8 @@ Person-absent detection on reset-password also needs a 4irl-notifs build with th
 
 **Config** (`backend/wrangler.toml` `[vars]`, plain hostnames, not credentials):
 `NOTIFS_DELIVERY_BASE_URL` (the delivery-api front door, `https://notifs-delivery.4irl.app`),
-`NTFY_BASE_URL` (ntfy host), `NOTIFS_SETUP_BASE_URL` (shared ntfy-app setup page); `backend/.dev.vars`
+`NTFY_BASE_URL` (ntfy host), `NOTIFS_SETUP_BASE_URL` (shared ntfy-app setup page), `NOTIFS_RETURN_URL` (this app's origin, sent as
+the setup link's `return`; empty omits it); `backend/.dev.vars`
 overrides them locally (`.dev.vars.example`). **Secrets** (`wrangler secret put`, blank or fixture values
 in `.dev.vars` locally): `NOTIFS_APP_KEY` (the app's `dak_` key),
 `NOTIFS_DELIVERY_ACCESS_CLIENT_ID`, `NOTIFS_DELIVERY_ACCESS_CLIENT_SECRET` (the service token for the

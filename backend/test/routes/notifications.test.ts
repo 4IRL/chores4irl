@@ -15,13 +15,16 @@ const NOTIFS_TEST_ENV = {
   NOTIFS_DELIVERY_ACCESS_CLIENT_ID: 'test-client-id',
   NOTIFS_DELIVERY_ACCESS_CLIENT_SECRET: 'test-client-secret',
   NOTIFS_SETUP_BASE_URL: 'https://notifs-setup.test.fixture/',
+  NOTIFS_RETURN_URL: 'https://chores.test.4irl.app/',
   NTFY_BASE_URL: 'https://notifs.test.fixture',
 };
 
 // The shared setup-page link the server builds for a provisioned person: base
-// URL from NOTIFS_SETUP_BASE_URL, then app / user / name query params.
-function setupUrlFor(personHash: string): string {
-  return `${NOTIFS_TEST_ENV.NOTIFS_SETUP_BASE_URL}?app=chores4irl&user=u_${personHash}&name=Chores4irl`;
+// URL from NOTIFS_SETUP_BASE_URL, then app / user / name query params, then
+// return (the app's origin) only when non-empty.
+function setupUrlFor(personHash: string, returnUrl: string = NOTIFS_TEST_ENV.NOTIFS_RETURN_URL): string {
+  const base = `${NOTIFS_TEST_ENV.NOTIFS_SETUP_BASE_URL}?app=chores4irl&user=u_${personHash}&name=Chores4irl`;
+  return returnUrl ? `${base}&return=${encodeURIComponent(returnUrl)}` : base;
 }
 
 const PROVISION_URL = `${NOTIFS_TEST_ENV.NOTIFS_DELIVERY_BASE_URL}/v1/apps/chores4irl/provision`;
@@ -186,6 +189,18 @@ describe('GET /api/notifications', () => {
         setupUrl: setupUrlFor(SEED_HASH),
       },
     });
+  });
+
+  it('omits return from setupUrl when NOTIFS_RETURN_URL is empty', async () => {
+    await saveProvisioning(env.DB, USER_ID, { personHash: SEED_HASH, subscriberToken: SEED_TOKEN });
+
+    const res = await app.request(
+      '/api/notifications',
+      { headers: await authHeader(EMAIL) },
+      { ...requestEnv(), NOTIFS_RETURN_URL: '' },
+    );
+    const body = (await res.json()) as { data: Record<string, unknown> };
+    expect(body.data.setupUrl).toBe(setupUrlFor(SEED_HASH, ''));
   });
 
   it('reflects a soft-off row as enabled:false while retaining the token/topic', async () => {
@@ -593,6 +608,34 @@ describe('POST /api/notifications/enable', () => {
     expect(body.data.topic).toBe(`chores4irl-${SEED_HASH}-all`);
     expect(body.data.username).toBe(`u_${SEED_HASH}`);
     expect(body.data.setupUrl).toBe(setupUrlFor(SEED_HASH));
+  });
+
+  it('omits return from setupUrl on re-enable when NOTIFS_RETURN_URL is empty', async () => {
+    await saveProvisioning(env.DB, USER_ID, { personHash: SEED_HASH, subscriberToken: SEED_TOKEN });
+    await setEnabled(env.DB, USER_ID, false);
+    stubFetch();
+
+    const res = await app.request(
+      '/api/notifications/enable',
+      { method: 'POST', headers: await authHeader(EMAIL) },
+      { ...requestEnv(), NOTIFS_RETURN_URL: '' },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: Record<string, unknown> };
+    expect(body.data.setupUrl).toBe(setupUrlFor(SEED_HASH, ''));
+  });
+
+  it('omits return from setupUrl on first enable when NOTIFS_RETURN_URL is empty', async () => {
+    stubFetch();
+
+    const res = await app.request(
+      '/api/notifications/enable',
+      { method: 'POST', headers: await authHeader(EMAIL) },
+      { ...requestEnv(), NOTIFS_RETURN_URL: '' },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: Record<string, unknown> };
+    expect(body.data.setupUrl).toBe(setupUrlFor(PROVISION_HASH, ''));
   });
 });
 

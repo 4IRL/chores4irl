@@ -26,7 +26,7 @@ test('Settings notifications: one-time password, set-up state and generate a new
   await page.setExtraHTTPHeaders({ 'Cf-Access-Jwt-Assertion': token });
 
   const username = 'u_e2eperson';
-  const setupUrl = `https://notifs-setup.4irl.app/?app=chores4irl&user=${username}&name=Chores4irl`;
+  const setupUrl = `https://notifs-setup.4irl.app/?app=chores4irl&user=${username}&name=Chores4irl&return=https%3A%2F%2Fchores.4irl.app%2F`;
   const provisioned = {
     provisioned: true,
     enabled: true,

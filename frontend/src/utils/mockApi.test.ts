@@ -87,7 +87,7 @@ describe('mockFetch: /api/notifications', () => {
     expect(enableBody.data.subscriberToken).toBeTruthy();
     expect(enableBody.data.username).toMatch(/^u_/);
     expect(enableBody.data.setupUrl).toBe(
-      `https://notifs-setup.4irl.app/?app=chores4irl&user=${enableBody.data.username}&name=Chores4irl`,
+      `https://notifs-setup.4irl.app/?app=chores4irl&user=${enableBody.data.username}&name=Chores4irl&return=https%3A%2F%2Fchores.4irl.app%2F`,
     );
 
     const getBody = await json<{ data: Status }>(await mockFetch('/api/notifications'));
