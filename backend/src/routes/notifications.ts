@@ -53,6 +53,8 @@ function provisionedStatus(
   setupUrl.searchParams.set('app', NOTIFS_APP_ID);
   setupUrl.searchParams.set('user', username);
   setupUrl.searchParams.set('name', NOTIFS_APP_DISPLAY_NAME);
+  // Empty means unset: omit the param. The setup page drops invalid values itself.
+  if (env.NOTIFS_RETURN_URL) setupUrl.searchParams.set('return', env.NOTIFS_RETURN_URL);
   return {
     provisioned: true,
     enabled,

@@ -25,10 +25,13 @@ ACCESS_JWKS_URL = "https://urls4irl.cloudflareaccess.com/cdn-cgi/access/certs"
 # delivery-api door). NOTIFS_DELIVERY_BASE_URL
 # is the delivery-api front door; NTFY_BASE_URL is the ntfy host;
 # NOTIFS_SETUP_BASE_URL is the shared ntfy-app setup page the status payload links to.
+# NOTIFS_RETURN_URL is this app's public origin (https on *.4irl.app, max 400 chars),
+# sent as the setup link's return= param so the page can link back; empty omits it.
 # The legacy secrets NOTIFS_CF_ACCESS_CLIENT_ID, NOTIFS_CF_ACCESS_CLIENT_SECRET and
 # NTFY_PUBLISHER_TOKEN were deleted from production on 2026-11-26 and nothing reads them.
 NOTIFS_DELIVERY_BASE_URL = "https://notifs-delivery.4irl.app"
 NOTIFS_SETUP_BASE_URL = "https://notifs-setup.4irl.app/"
+NOTIFS_RETURN_URL = "https://chores.4irl.app/"
 NTFY_BASE_URL = "https://notifs.4irl.app"
 
 # Everything else Cloudflare-account-specific is a secret, not a plain var —
