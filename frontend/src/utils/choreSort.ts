@@ -11,7 +11,7 @@
 // `urgency` weights the red rank and the pressure count only; it never changes
 // a chore's bucket. The sort is pure. ChoresView calls it over the full list
 // only when it takes an order snapshot (see utils/choreOrder.ts), not on every
-// render; the room and search filters then restrict that global order.
+// render; the room, search and status filters then restrict that global order.
 import { differenceInDays, startOfDay } from 'date-fns';
 import { toZonedTime } from 'date-fns-tz';
 import type { Chore } from '@customTypes/SharedTypes';
