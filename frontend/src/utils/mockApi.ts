@@ -149,7 +149,8 @@ function seedNotifications(): MockNotifications {
     topic: 'chores4irl-previewhash4e5tei-all',
     subscriberToken: 'tk_preview_9f2a7c1e4b6d8035',
     username: 'u_previewhash4e5tei',
-    setupUrl: 'https://notifs-setup.4irl.app/?app=chores4irl&user=u_previewhash4e5tei&name=Chores4irl',
+    setupUrl:
+      'https://notifs-setup.4irl.app/?app=chores4irl&user=u_previewhash4e5tei&name=Chores4irl&return=https%3A%2F%2Fchores.4irl.app%2F',
   };
 }
 
