@@ -42,8 +42,7 @@ const SEGMENTS: SegmentSpec[] = [
 
 const SEGMENT_TRANSITION = 'transition-[flex-grow] duration-300 ease-in-out motion-reduce:transition-none';
 const BAR_TEXT = 'h-6 flex items-center justify-center text-white text-xs font-semibold relative';
-const FILL_BASE =
-  `${BAR_TEXT} w-full overflow-hidden ` + 'transition-colors duration-300 motion-reduce:transition-none';
+const FILL_BASE = `${BAR_TEXT} w-full overflow-hidden transition-colors duration-300 motion-reduce:transition-none`;
 const BUTTON_BASE =
   'h-12 w-full py-3 flex focus-visible:outline-2 focus-visible:outline-indigo-400 focus-visible:-outline-offset-2';
 const ACTIVE_FILL = 'ring-2 ring-inset ring-white/70 after:absolute after:inset-0 after:bg-white/20';

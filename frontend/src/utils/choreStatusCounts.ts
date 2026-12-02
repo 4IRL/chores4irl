@@ -2,9 +2,9 @@ import type { Chore } from '@customTypes/SharedTypes';
 import { classifyStatus } from './choreBarMath';
 import { daysSinceInZone } from './choreSort';
 
-export type StatusCounts = { done: number; dueSoon: number; overdue: number };
-
 export type StatusBucket = 'done' | 'dueSoon' | 'overdue';
+
+export type StatusCounts = Record<StatusBucket, number>;
 
 export function choreStatusBucket(
   chore: Pick<Chore, 'dateLastCompleted' | 'frequency'>,

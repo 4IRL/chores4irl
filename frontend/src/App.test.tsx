@@ -1025,6 +1025,16 @@ describe('App', () => {
       expectDefaultView();
     });
 
+    it('clears a status filter set on its own after the idle timeout', async () => {
+      await renderIdleApp();
+      fireEvent.click(await screen.findByRole('button', { name: /^Show \d+ overdue chores?$/ }));
+      expect(screen.getByRole('button', { pressed: true })).toBeInTheDocument();
+
+      await advance(IDLE_RESET_MS + 1000);
+
+      expectDefaultView();
+    });
+
     it('restarts the countdown on user input', async () => {
       await renderIdleApp();
       await setFilters();

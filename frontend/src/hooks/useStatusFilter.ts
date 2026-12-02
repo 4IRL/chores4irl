@@ -11,6 +11,6 @@ export function useStatusFilter<T extends Pick<Chore, 'dateLastCompleted' | 'fre
 ): T[] {
   return useMemo(() => {
     if (status === null) return chores;
-    return chores.filter((c) => choreStatusBucket(c, today, timezone) === status);
+    return chores.filter((chore) => choreStatusBucket(chore, today, timezone) === status);
   }, [chores, status, today, timezone]);
 }
