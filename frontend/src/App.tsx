@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, Outlet, useOutletContext, useNavigate } from 'react-router-dom';
 import type { Room, SwipeStyle } from '@customTypes/SharedTypes';
+import type { StatusBucket } from '@utils/choreStatusCounts';
 import NavBar from './components/nav/NavBar';
 import AdminPanel from './components/admin/AdminPanel';
 import ChoresView from './components/chore/ChoresView';
 import StatusBanner from './components/common/StatusBanner';
 import { apiFetch, setCurrentHouseholdId } from './utils/api';
+import { useIdleReset } from './hooks/useIdleReset';
 import { clearChoresCache } from './cache/choresCache';
 
 type Membership = {
@@ -284,6 +286,8 @@ type LayoutContext = {
   reloadRooms: () => void;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
+  statusFilter: StatusBucket | null;
+  onStatusFilterChange: (status: StatusBucket | null) => void;
 };
 
 type LayoutProps = {
@@ -296,6 +300,8 @@ function Layout({ isAdmin, onHouseholdRevoked }: LayoutProps) {
   const [selectedRoom, setSelectedRoom] = useState('all');
   // Lives here (not in ChoresView) so it survives /admin navigation; never persisted.
   const [searchQuery, setSearchQuery] = useState('');
+  // Like the query, lives here so it survives /admin navigation; never persisted.
+  const [statusFilter, setStatusFilter] = useState<StatusBucket | null>(null);
   // Render-time state adjustment: a rooms reload that drops the selected room (including one that
   // returns no rooms at all) falls back to All. It is conditional, so it settles in one extra render.
   if (selectedRoom !== 'all' && !rooms.some((room) => String(room.id) === selectedRoom)) {
@@ -311,6 +317,26 @@ function Layout({ isAdmin, onHouseholdRevoked }: LayoutProps) {
     navigate('/');
   }
 
+  // After a stretch with no user input, return to the default view: All rooms, no query and no
+  // status filter. It runs on every device, never while a modal dialog is open (the hook's probe
+  // holds it), and app-driven events such as the live-refresh poll don't count as input. It
+  // never navigates (so not handleSelectRoom), and it blurs only the chore search input, so the
+  // soft keyboard closes; no other focused element is touched.
+  function handleIdle() {
+    if (statusFilter === null && selectedRoom === 'all' && searchQuery === '') return;
+    setStatusFilter(null);
+    setSelectedRoom('all');
+    setSearchQuery('');
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLInputElement &&
+      active.matches('input[type="search"][aria-label="Search chores"]')
+    ) {
+      active.blur();
+    }
+  }
+  useIdleReset({ onIdle: handleIdle });
+
   return (
     <div className="flex flex-col min-h-dvh">
       <NavBar rooms={rooms} selectedRoom={selectedRoom} onSelect={handleSelectRoom} isAdmin={isAdmin} />
@@ -323,6 +349,8 @@ function Layout({ isAdmin, onHouseholdRevoked }: LayoutProps) {
             reloadRooms,
             searchQuery,
             onSearchQueryChange: setSearchQuery,
+            statusFilter,
+            onStatusFilterChange: setStatusFilter,
           } satisfies LayoutContext
         }
       />
@@ -341,14 +369,23 @@ function Home({
   onSwipeStyleChange: (swipeStyle: SwipeStyle) => void;
   onHouseholdRevoked: () => void;
 }) {
-  const { selectedRoom, rooms, reloadRooms, searchQuery, onSearchQueryChange } =
-    useOutletContext<LayoutContext>();
+  const {
+    selectedRoom,
+    rooms,
+    reloadRooms,
+    searchQuery,
+    onSearchQueryChange,
+    statusFilter,
+    onStatusFilterChange,
+  } = useOutletContext<LayoutContext>();
   if (!me || !currentMembership) return null;
   return (
     <div className="flex-1 flex flex-col px-4 pt-4 pb-0">
       <ChoresView
         searchQuery={searchQuery}
         onSearchQueryChange={onSearchQueryChange}
+        statusFilter={statusFilter}
+        onStatusFilterChange={onStatusFilterChange}
         householdTimezone={currentMembership.householdTimezone}
         selectedRoom={selectedRoom}
         rooms={rooms}

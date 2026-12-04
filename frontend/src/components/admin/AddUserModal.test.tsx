@@ -31,6 +31,12 @@ afterEach(() => {
 });
 
 describe('AddUserModal', () => {
+  it('is a labelled modal dialog', () => {
+    stubHouseholdsFetch();
+    render(<AddUserModal onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByRole('dialog', { name: 'Add User' })).toHaveAttribute('aria-modal', 'true');
+  });
+
   it('fetches and lists households from GET /api/admin/households', async () => {
     stubHouseholdsFetch();
     const user = userEvent.setup();

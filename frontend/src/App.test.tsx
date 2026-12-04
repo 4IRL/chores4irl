@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, screen, within, act } from '@testing-library/react';
+import { render, cleanup, screen, within, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from './App';
 import { useMidnightClock } from './hooks/useMidnightClock';
+import { IDLE_RESET_MS } from './hooks/useIdleReset';
 import { setCurrentHouseholdId } from './utils/api';
 
 vi.mock('./hooks/useMidnightClock', () => ({
@@ -234,6 +235,78 @@ describe('App', () => {
     expect(screen.queryByText('Dishes')).not.toBeInTheDocument();
   });
 
+  it('keeps the status filter across an /admin round trip', async () => {
+    const user = userEvent.setup();
+    const adminMeResponse = { ...meResponse, isAdmin: true };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/me') return jsonResponse(adminMeResponse);
+        if (url === '/api/chores') {
+          return jsonResponse({
+            success: true,
+            data: [
+              {
+                id: 1,
+                name: 'Vacuum',
+                roomId: 1,
+                dateLastCompleted: '2026-06-01T00:00:00.000Z',
+                duration: 20,
+                frequency: 7,
+                version: 1,
+              },
+              {
+                id: 2,
+                name: 'Dishes',
+                roomId: 2,
+                dateLastCompleted: '2026-06-20T00:00:00.000Z',
+                duration: 5,
+                frequency: 1,
+                version: 1,
+              },
+              // Green but not done today, so it sits in no strip bucket.
+              {
+                id: 3,
+                name: 'Mop',
+                roomId: 1,
+                dateLastCompleted: '2026-06-25T00:00:00.000Z',
+                duration: 15,
+                frequency: 30,
+                version: 1,
+              },
+            ],
+          });
+        }
+        if (url === '/api/members') return jsonResponse({ success: true, data: [] });
+        if (url === '/api/admin/users') return jsonResponse({ success: true, data: [] });
+        if (url === '/api/admin/join-requests') return jsonResponse({ success: true, data: [] });
+        if (url === '/api/admin/households') return jsonResponse({ success: true, data: [] });
+        if (url === '/api/rooms') return jsonResponse(roomsResponse);
+        throw new Error(`Unhandled fetch: ${url}`);
+      }),
+    );
+
+    render(<App />);
+
+    await screen.findByText('Mop');
+    await user.click(screen.getByRole('button', { name: 'Show 2 overdue chores' }));
+    expect(screen.queryByText('Mop')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('admin-nav-link'));
+    await screen.findByRole('heading', { name: 'Members' });
+    await user.click(screen.getByRole('button', { name: 'All' }));
+
+    const overdueSegment = await screen.findByRole('button', { name: 'Show 2 overdue chores' });
+    expect(overdueSegment).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByText('Vacuum')).toBeInTheDocument();
+    expect(screen.getByText('Dishes')).toBeInTheDocument();
+    expect(screen.queryByText('Mop')).not.toBeInTheDocument();
+
+    await user.click(overdueSegment);
+    expect(await screen.findByText('Mop')).toBeInTheDocument();
+  });
+
   it('navigates back to Home when a room tab is clicked while on the Admin page', async () => {
     const user = userEvent.setup();
     const adminMeResponse = { ...meResponse, isAdmin: true };
@@ -442,6 +515,32 @@ describe('App', () => {
 
       expect(await screen.findByText('Household B Chore')).toBeInTheDocument();
       expect(screen.getByLabelText('Search chores')).toHaveValue('');
+    });
+
+    it('clears the status filter on a household switch', async () => {
+      const user = userEvent.setup();
+      stubMultiHouseholdFetch();
+
+      render(<App />);
+
+      await screen.findByText('Household A Chore');
+      await user.click(screen.getByRole('button', { name: 'Show 1 overdue chore' }));
+      expect(screen.getByRole('button', { name: 'Show 1 overdue chore' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+
+      await user.click(await screen.findByTestId('admin-nav-link'));
+      await user.click(await screen.findByRole('button', { name: 'Switch household' }));
+      const modal = screen.getByTestId('switch-household-modal-backdrop');
+      await user.click(within(modal).getByRole('button', { name: 'Household B' }));
+      await user.click(await screen.findByRole('button', { name: 'All' }));
+
+      expect(await screen.findByText('Household B Chore')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show 1 overdue chore' })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      );
     });
 
     // FIX 4: a failed switch must surface an explicit error, never silently
@@ -824,6 +923,210 @@ describe('App', () => {
       // useRooms falls back to the cache rather than clobbering the tabs empty.
       expect(await screen.findByRole('button', { name: 'Living Room' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Kitchen' })).toBeInTheDocument();
+    });
+  });
+
+  describe('idle reset', () => {
+    const MINUTE = 60_000;
+    let fetchMock: ReturnType<typeof vi.fn>;
+
+    afterEach(() => {
+      cleanup();
+      vi.useRealTimers();
+    });
+
+    async function renderIdleApp() {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const adminMeResponse = { ...meResponse, isAdmin: true };
+      fetchMock = vi.fn((input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/me') return jsonResponse(adminMeResponse);
+        if (url === '/api/chores') {
+          return jsonResponse({
+            success: true,
+            data: [
+              {
+                id: 1,
+                name: 'Vacuum',
+                roomId: 1,
+                dateLastCompleted: '2026-06-01T00:00:00.000Z',
+                duration: 20,
+                frequency: 7,
+                version: 1,
+              },
+              {
+                id: 2,
+                name: 'Dishes',
+                roomId: 2,
+                dateLastCompleted: '2026-06-20T00:00:00.000Z',
+                duration: 5,
+                frequency: 1,
+                version: 1,
+              },
+            ],
+          });
+        }
+        if (url === '/api/members') return jsonResponse({ success: true, data: [] });
+        if (url === '/api/admin/users') return jsonResponse({ success: true, data: [] });
+        if (url === '/api/admin/join-requests') return jsonResponse({ success: true, data: [] });
+        if (url === '/api/admin/households') return jsonResponse({ success: true, data: [] });
+        if (url === '/api/notifications') {
+          return jsonResponse({ success: true, data: { provisioned: false, enabled: false } });
+        }
+        if (url === '/api/rooms') return jsonResponse(roomsResponse);
+        throw new Error(`Unhandled fetch: ${url}`);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      render(<App />);
+      await screen.findByText('Vacuum');
+    }
+
+    // fireEvent.click and fireEvent.change dispatch no pointerdown or input event, so setting the
+    // filters is not activity and the countdown keeps running from mount.
+    async function setFilters() {
+      fireEvent.click(await screen.findByRole('button', { name: 'Kitchen' }));
+      fireEvent.change(screen.getByLabelText('Search chores'), { target: { value: 'dish' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Show 1 overdue chore' }));
+      expect(screen.queryByText('Vacuum')).not.toBeInTheDocument();
+    }
+
+    async function advance(ms: number) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    function expectFiltered() {
+      expect(screen.getByRole('button', { name: 'Kitchen' })).toHaveClass('border-indigo-500');
+      expect(screen.getByLabelText('Search chores')).toHaveValue('dish');
+      expect(screen.getByRole('button', { name: 'Show 1 overdue chore' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      expect(screen.queryByText('Vacuum')).not.toBeInTheDocument();
+    }
+
+    function expectDefaultView() {
+      expect(screen.getByRole('button', { name: 'All' })).toHaveClass('border-indigo-500');
+      expect(screen.getByRole('button', { name: 'Kitchen' })).not.toHaveClass('border-indigo-500');
+      expect(screen.getByLabelText('Search chores')).toHaveValue('');
+      expect(screen.queryByRole('button', { pressed: true })).not.toBeInTheDocument();
+      expect(screen.getByText('Vacuum')).toBeInTheDocument();
+      expect(screen.getByText('Dishes')).toBeInTheDocument();
+    }
+
+    it('returns to All, an empty search and no status filter after the idle timeout', async () => {
+      await renderIdleApp();
+      await setFilters();
+
+      await advance(IDLE_RESET_MS + 1000);
+
+      expectDefaultView();
+    });
+
+    it('clears a status filter set on its own after the idle timeout', async () => {
+      await renderIdleApp();
+      fireEvent.click(await screen.findByRole('button', { name: /^Show \d+ overdue chores?$/ }));
+      expect(screen.getByRole('button', { pressed: true })).toBeInTheDocument();
+
+      await advance(IDLE_RESET_MS + 1000);
+
+      expectDefaultView();
+    });
+
+    it('restarts the countdown on user input', async () => {
+      await renderIdleApp();
+      await setFilters();
+
+      await advance(4 * MINUTE);
+      fireEvent.pointerDown(document.body);
+      await advance(MINUTE + 1000);
+      expectFiltered();
+
+      await advance(4 * MINUTE);
+      expectDefaultView();
+    });
+
+    it('holds while a dialog is open and waits a full timeout from the held deadline', async () => {
+      await renderIdleApp();
+      await setFilters();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      await screen.findByRole('dialog', { name: 'Settings' });
+
+      await advance(IDLE_RESET_MS + 1000);
+      expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
+      expectFiltered();
+
+      // 9 min 58 s from mount: the retry is due at 10 min.
+      await advance(4 * MINUTE + 57_000);
+      expectFiltered();
+
+      await advance(3000);
+      expectDefaultView();
+    });
+
+    it('resets on /admin without navigating or blurring a focused admin input', async () => {
+      await renderIdleApp();
+      await setFilters();
+
+      fireEvent.click(screen.getByTestId('admin-nav-link'));
+      await screen.findByRole('heading', { name: 'Members' });
+      const roomNameInput = screen.getByLabelText('New room name');
+      roomNameInput.focus();
+
+      await advance(IDLE_RESET_MS + 1000);
+
+      expect(screen.getByRole('heading', { name: 'Members' })).toBeInTheDocument();
+      expect(document.activeElement).toBe(roomNameInput);
+
+      await act(async () => {
+        window.history.back();
+      });
+      await screen.findByLabelText('Search chores');
+      expect(await screen.findByText('Vacuum')).toBeInTheDocument();
+      expectDefaultView();
+    });
+
+    it('blurs a focused chore search input when it clears the query', async () => {
+      await renderIdleApp();
+      const searchInput = screen.getByLabelText('Search chores');
+      searchInput.focus();
+      fireEvent.change(searchInput, { target: { value: 'vac' } });
+      expect(screen.queryByText('Dishes')).not.toBeInTheDocument();
+
+      await advance(IDLE_RESET_MS + 1000);
+
+      expect(searchInput).toHaveValue('');
+      expect(document.activeElement).not.toBe(searchInput);
+      expectDefaultView();
+    });
+
+    it('leaves focus alone when the view is already the default', async () => {
+      await renderIdleApp();
+      const searchInput = screen.getByLabelText('Search chores');
+      searchInput.focus();
+
+      await advance(IDLE_RESET_MS + 1000);
+
+      expect(document.activeElement).toBe(searchInput);
+      expectDefaultView();
+    });
+
+    it('does not count the live-refresh poll as activity', async () => {
+      await renderIdleApp();
+      await setFilters();
+      const choreFetches = () =>
+        fetchMock.mock.calls.filter(([input]) => String(input) === '/api/chores').length;
+      const fetchesBefore = choreFetches();
+
+      await advance(IDLE_RESET_MS + 1000);
+
+      expect(choreFetches()).toBeGreaterThan(fetchesBefore);
+      expectDefaultView();
     });
   });
 });

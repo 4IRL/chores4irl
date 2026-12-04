@@ -55,9 +55,14 @@ export default function AddUserModal({ onSubmit, onCancel }: AddUserModalProps) 
       className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-start justify-center z-50 px-4 pt-4"
       onClick={handleBackdropClick}
       data-testid="add-user-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="add-user-modal-title"
     >
       <div className="bg-gray-800 rounded-xl p-6 w-full max-w-md overflow-y-auto max-h-[90dvh]">
-        <h3 className="text-white font-semibold text-lg mb-4">Add User</h3>
+        <h3 id="add-user-modal-title" className="text-white font-semibold text-lg mb-4">
+          Add User
+        </h3>
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <HouseholdSearchSelect
             id="add-user-household"

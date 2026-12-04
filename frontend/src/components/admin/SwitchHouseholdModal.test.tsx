@@ -14,6 +14,18 @@ const memberships = [
 ];
 
 describe('SwitchHouseholdModal', () => {
+  it('is a labelled modal dialog', () => {
+    render(
+      <SwitchHouseholdModal
+        memberships={memberships}
+        currentHouseholdId={1}
+        onSelect={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('dialog', { name: 'Switch Household' })).toHaveAttribute('aria-modal', 'true');
+  });
+
   it('lists every membership', () => {
     render(
       <SwitchHouseholdModal
