@@ -81,7 +81,12 @@ test('delete then Undo restores the chore in place, then Redo deletes it again',
   try {
     await openAs(page, token);
     await expect(barFor(page, name)).toBeVisible();
-    await page.getByTestId('chore-row').filter({ hasText: name }).getByLabel('Delete chore').click();
+    await page
+      .getByTestId('chore-row')
+      .filter({ hasText: name })
+      .getByRole('button', { name: 'Chore actions' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Delete chore' }).click();
     await expect(barFor(page, name)).toHaveCount(0);
     await page.getByTestId('feedback-toast-undo').click();
 

@@ -127,7 +127,7 @@ export default function RowActionsMenu({ onEdit, onDelete, disabled = false }: R
         disabled={disabled}
         onClick={handleTriggerClick}
         onKeyDown={handleTriggerKeyDown}
-        className="h-8 w-8 rounded-full flex items-center justify-center bg-gray-700 hover:bg-gray-600 text-white"
+        className="h-8 w-8 rounded-full flex items-center justify-center bg-gray-700 enabled:hover:bg-gray-600 disabled:cursor-not-allowed text-white"
       >
         <EllipsisVertical size={15} />
       </button>
