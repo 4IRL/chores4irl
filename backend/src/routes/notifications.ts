@@ -2,10 +2,19 @@ import { Hono } from 'hono';
 import type {
   ApiResponse,
   EnableNotificationsResult,
+  HouseholdNotificationOptIn,
   NewNotificationPassword,
   NotificationStatus,
 } from '../../../types/SharedTypes.js';
-import { deleteProvisioning, getProvisioning, saveProvisioning, setEnabled } from '../notifications.js';
+import {
+  deleteProvisioning,
+  getHouseholdOptIn,
+  getProvisioning,
+  listHouseholdOptIns,
+  saveProvisioning,
+  setEnabled,
+  setHouseholdOptIn,
+} from '../notifications.js';
 import { NOTIFS_APP_DISPLAY_NAME, NOTIFS_APP_ID, ntfyUsername, personTopic } from '../notifs-ids.js';
 import { provisionUser } from '../notifs-provisioning.js';
 import { resetPassword } from '../notifs-reset-password.js';
@@ -16,6 +25,8 @@ import type { BaseEnv } from '../types.js';
 // the narrower per-user context — notifications are per-user, not household-
 // scoped). This route is the ONLY place the NotificationStatus wire type is
 // built: from getProvisioning(...) (the DB-only row accessor) plus env (DD-17).
+// The household opt-in routes return HouseholdNotificationOptIn as built by
+// src/notifications.ts.
 const notifications = new Hono<BaseEnv>();
 
 // Cache-Control: no-store on every notifications route is applied in app.ts
@@ -205,6 +216,38 @@ notifications.post('/disable', async (c) => {
   // UI doesn't read them.
   const data: NotificationStatus = { provisioned: true, enabled: false };
   return c.json({ success: true, data } satisfies ApiResponse<NotificationStatus>);
+});
+
+// Per-household opt-in under the user-level master. The household id comes from
+// the path, so membership is checked server-side: setHouseholdOptIn writes only
+// when the caller is a member (in the same statement), else 403. The choice is
+// saved whatever the master state, so turning the master off keeps it.
+notifications.get('/households', async (c) => {
+  const data = await listHouseholdOptIns(c.env.DB, c.var.userId);
+  return c.json({ success: true, data } satisfies ApiResponse<HouseholdNotificationOptIn[]>);
+});
+
+notifications.put('/households/:householdId', async (c) => {
+  const householdId = Number(c.req.param('householdId'));
+  if (Number.isNaN(householdId)) {
+    return c.json({ success: false, error: 'Invalid household id' } satisfies ApiResponse<never>, 400);
+  }
+  const body = await c.req.json<Record<string, unknown>>();
+  if (typeof body.optedIn !== 'boolean') {
+    return c.json({ success: false, error: 'Invalid optedIn' } satisfies ApiResponse<never>, 400);
+  }
+  // A null read after a successful write (membership removed in between) gets
+  // the same 403 as a non-member.
+  const data = (await setHouseholdOptIn(c.env.DB, c.var.userId, householdId, body.optedIn))
+    ? await getHouseholdOptIn(c.env.DB, c.var.userId, householdId)
+    : null;
+  if (!data) {
+    return c.json(
+      { success: false, error: 'Not a member of this household' } satisfies ApiResponse<never>,
+      403,
+    );
+  }
+  return c.json({ success: true, data } satisfies ApiResponse<HouseholdNotificationOptIn>);
 });
 
 export default notifications;
