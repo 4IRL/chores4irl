@@ -78,7 +78,7 @@ frontend/         React SPA — Cloudflare Pages
     hooks/useChoreRefresh.ts  Live refresh triggers: focus/visibility re-pull, 30 s poll, holds (see "Live refresh")
     hooks/useScrollPastThreshold.ts  True once window.scrollY > 80 (re-renders only when it flips)
     components/chore/ScrollToTopButton.tsx  Floating fade-gated scroll-to-top button (right-4, z-30)
-    components/chore/RowActionsMenu.tsx  Desktop (fine-pointer) row ⋮ menu: Edit / Delete, APG menu button, z-40 panel over a z-35 click-swallowing backdrop
+    components/chore/RowActionsMenu.tsx  Desktop (fine-pointer) row ⋮ menu: Edit / Delete, APG menu button, z-40 panel over a z-35 click-swallowing backdrop; the open menu's ⋮ button lifts to z-36
   vite.config.ts              Dev proxy to backend (:8787 default), PWA manifest/workbox config
 
 e2e/               Playwright end-to-end tests (own JWKS fixture server, own signed-JWT helper)
@@ -888,8 +888,8 @@ A device shows other members' chore changes without a reload. `useChoreRefresh`
   touch devices (`useIsTouchDevice`) the deck becomes `invisible` (still in flow, no layout shift) while the
   search input is focused. `index.css` sets `html { scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom)) }`
   so Tab and `scrollIntoView` never park a control under the deck. Z-order: deck 20, scroll-to-top 30,
-  row-actions backdrop 35, toast 40 and the desktop row-actions menu 40 (the toast, later in the DOM,
-  wins a tie), modals 50; the toast offset (`5.5rem` + safe-area) clears the deck. No `viewport-fit=cover`.
+  row-actions backdrop 35, the open row-actions ⋮ button 36 (so a second click toggles it closed), toast
+  40 and the desktop row-actions menu 40 (the toast, later in the DOM, wins a tie), modals 50; the toast offset (`5.5rem` + safe-area) clears the deck. No `viewport-fit=cover`.
 - **Tenant id never trusted from the client** — any new route touching household-scoped data must
   source `householdId` from `c.var.householdId`, not from a path/body/query param, even if a param of
   that name is present (re-validate it against the session instead, as `households.ts` does).

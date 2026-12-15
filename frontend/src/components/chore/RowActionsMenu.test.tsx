@@ -64,12 +64,26 @@ describe('RowActionsMenu', () => {
     expect(deleteItem()).toHaveFocus();
   });
 
-  it('closes on a second click of the menu button', async () => {
-    const { user, trigger } = setup();
+  it('closes on a second click of the menu button without letting the click reach the row', async () => {
+    const { user, trigger, parentSpy } = setup();
     await user.click(trigger);
     await user.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('menu')).toBeNull();
+    expect(parentSpy).not.toHaveBeenCalled();
+  });
+
+  // jsdom has no hit-testing, so this pins the stacking classes: while open the button sits above
+  // the z-35 backdrop (so a second click lands on it) and below the z-40 panel.
+  it('lifts the menu button above the backdrop only while the menu is open', async () => {
+    const { user, trigger } = setup();
+    expect(trigger).not.toHaveClass('z-[36]');
+    await user.click(trigger);
+    expect(screen.getByTestId('row-actions-backdrop')).toHaveClass('z-[35]');
+    expect(trigger).toHaveClass('relative', 'z-[36]');
+    expect(screen.getByRole('menu')).toHaveClass('z-40');
+    await user.click(trigger);
+    expect(trigger).not.toHaveClass('z-[36]');
   });
 
   it.each([['{Enter}'], [' ']])(

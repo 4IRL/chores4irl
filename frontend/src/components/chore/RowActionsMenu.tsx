@@ -127,7 +127,9 @@ export default function RowActionsMenu({ onEdit, onDelete, disabled = false }: R
         disabled={disabled}
         onClick={handleTriggerClick}
         onKeyDown={handleTriggerKeyDown}
-        className="h-8 w-8 rounded-full flex items-center justify-center bg-gray-700 enabled:hover:bg-gray-600 disabled:cursor-not-allowed text-white"
+        // While open, sit above the z-35 backdrop (below the z-40 panel) so a second click lands
+        // on this button and toggles the menu closed.
+        className={`h-8 w-8 rounded-full flex items-center justify-center bg-gray-700 enabled:hover:bg-gray-600 disabled:cursor-not-allowed text-white ${open ? 'relative z-[36]' : ''}`}
       >
         <EllipsisVertical size={15} />
       </button>
