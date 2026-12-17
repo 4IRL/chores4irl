@@ -885,11 +885,13 @@ A device shows other members' chore changes without a reload. `useChoreRefresh`
   `min-h-dvh`) → `Home` `flex-1 flex flex-col px-4 pt-4 pb-0` → `ChoresView` root `flex-1 flex flex-col`
   → list `flex-1`; the deck spans full width with `-mx-4`. The deck wrapper and its frosted backing
   (`deck-fade` mask in `index.css`) are `pointer-events-none`; only the button takes pointer events. On
-  touch devices (`useIsTouchDevice`) the deck becomes `invisible` (still in flow, no layout shift) while the
-  search input is focused. `index.css` sets `html { scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom)) }`
-  so Tab and `scrollIntoView` never park a control under the deck. Z-order: deck 20, scroll-to-top 30,
-  row-actions backdrop 35, the open row-actions ⋮ button 36 (so a second click toggles it closed), toast
-  40 and the desktop row-actions menu 40 (the toast, later in the DOM, wins a tie), modals 50; the toast offset (`5.5rem` + safe-area) clears the deck. No `viewport-fit=cover`.
+  touch devices (`useIsTouchDevice`) the deck becomes `invisible` (still in flow, no layout shift) while
+  the search input is focused. `index.css` sets
+  `html { scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom)) }` so Tab and `scrollIntoView`
+  never park a control under the deck. Z-order: deck 20, scroll-to-top 30, row-actions backdrop 35, the
+  open row-actions ⋮ button 36 (so a second click toggles it closed), toast 40 and the desktop
+  row-actions menu 40 (the toast, later in the DOM, wins a tie), modals 50; the toast offset (`5.5rem` +
+  safe-area) clears the deck. No `viewport-fit=cover`.
 - **Tenant id never trusted from the client** — any new route touching household-scoped data must
   source `householdId` from `c.var.householdId`, not from a path/body/query param, even if a param of
   that name is present (re-validate it against the session instead, as `households.ts` does).
