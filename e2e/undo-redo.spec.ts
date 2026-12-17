@@ -102,6 +102,35 @@ test('delete then Undo restores the chore in place, then Redo deletes it again',
   }
 });
 
+test('clicking the open Chore actions button again closes the menu without completing the chore', async ({
+  page,
+  request,
+}) => {
+  const token = await signE2eJwt('member-e2e@example.com');
+  const name = 'E2E Row Actions Toggle';
+  const id = await createThrowaway(request, token, name);
+  try {
+    await openAs(page, token);
+    await expect(barFor(page, name)).toBeVisible();
+    const trigger = page
+      .getByTestId('chore-row')
+      .filter({ hasText: name })
+      .getByRole('button', { name: 'Chore actions' });
+    await trigger.click();
+    await expect(page.getByRole('menu')).toBeVisible();
+
+    // A real click: Playwright's actionability check fails if the backdrop covers the button.
+    await trigger.click();
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    // Give a (wrongly) completing click time to show its toast and land before asserting absence.
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId('feedback-toast-undo')).toHaveCount(0);
+    expect(await dateOf(request, token, id)).toBe(ORIGINAL_DATE);
+  } finally {
+    await cleanup(request, token, id);
+  }
+});
+
 test('undoing an offline complete cancels the queued entry and sends nothing', async ({
   page,
   context,
