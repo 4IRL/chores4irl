@@ -25,8 +25,8 @@ const norm = (s) => String(s).replace(/\s+/g, '');
 // (a checkout with no `ref` yields '' so it fails the 40-hex check). Case-insensitive, like GitHub.
 const notifsRefs = (text) => {
   const refs = [];
-  for (const j of Object.values(parse(text).jobs ?? {})) {
-    for (const step of j.steps ?? []) {
+  for (const job of Object.values(parse(text).jobs ?? {})) {
+    for (const step of job.steps ?? []) {
       const used = String(step.uses ?? '').match(/^4IRL\/4irl-notifs\/[^@]+@(.*)$/i);
       if (used) refs.push(used[1]);
       if (/^4IRL\/4irl-notifs$/i.test(String(step.with?.repository ?? '')))
@@ -153,11 +153,11 @@ describe('ci.yml deploy-backend migrations', () => {
   });
 
   it('uses the notifs-app action only in deploy-backend', () => {
-    const uses = (j) => (j.steps ?? []).filter((step) => /notifs-app/.test(String(step.uses ?? '')));
+    const uses = (job) => (job.steps ?? []).filter((step) => /notifs-app/.test(String(step.uses ?? '')));
     assert.equal(uses(job).length, 1, 'deploy-backend must have exactly one notifs-app use');
-    for (const [name, j] of Object.entries(workflow.jobs)) {
+    for (const [name, job] of Object.entries(workflow.jobs)) {
       if (name === 'deploy-backend') continue;
-      for (const step of j.steps ?? []) {
+      for (const step of job.steps ?? []) {
         assert.doesNotMatch(String(step.uses ?? ''), /notifs-app/, `${name} uses notifs-app`);
       }
     }
