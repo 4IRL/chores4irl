@@ -439,7 +439,7 @@ describe('ChoreTimerBar', () => {
   });
 
   describe('desktop row actions (fine pointer)', () => {
-    function renderDesktopBar({ isSimulating = false } = {}) {
+    function renderBar({ isSimulating = false } = {}) {
       const props = { onComplete: vi.fn(), onDelete: vi.fn(), onEdit: vi.fn() };
       render(
         <ChoreTimerBar
@@ -457,7 +457,7 @@ describe('ChoreTimerBar', () => {
     it('completes the chore at the click time from the "Complete chore" button', async () => {
       stubPointer(false);
       const user = userEvent.setup();
-      const { onComplete } = renderDesktopBar();
+      const { onComplete } = renderBar();
 
       await user.click(screen.getByRole('button', { name: 'Complete chore' }));
 
@@ -469,7 +469,7 @@ describe('ChoreTimerBar', () => {
 
     it('keeps Edit and Delete behind the "Chore actions" menu', () => {
       stubPointer(false);
-      renderDesktopBar();
+      renderBar();
 
       expect(screen.getByRole('button', { name: 'Chore actions' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Edit chore' })).toBeNull();
@@ -479,7 +479,7 @@ describe('ChoreTimerBar', () => {
     it('edits the chore from the menu', async () => {
       stubPointer(false);
       const user = userEvent.setup();
-      const { onEdit, onComplete } = renderDesktopBar();
+      const { onEdit, onComplete } = renderBar();
 
       await user.click(screen.getByRole('button', { name: 'Chore actions' }));
       await user.click(screen.getByRole('menuitem', { name: 'Edit chore' }));
@@ -492,7 +492,7 @@ describe('ChoreTimerBar', () => {
     it('deletes the chore from the menu immediately, without a confirmation dialog', async () => {
       stubPointer(false);
       const user = userEvent.setup();
-      const { onDelete, onComplete } = renderDesktopBar();
+      const { onDelete, onComplete } = renderBar();
 
       await user.click(screen.getByRole('button', { name: 'Chore actions' }));
       await user.click(screen.getByRole('menuitem', { name: 'Delete chore' }));
@@ -505,7 +505,7 @@ describe('ChoreTimerBar', () => {
 
     it('disables both row actions while simulating', () => {
       stubPointer(false);
-      renderDesktopBar({ isSimulating: true });
+      renderBar({ isSimulating: true });
 
       expect(screen.getByRole('button', { name: 'Complete chore' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Chore actions' })).toBeDisabled();
@@ -513,7 +513,7 @@ describe('ChoreTimerBar', () => {
 
     it('renders neither the Complete button nor the actions menu on a touch pointer', () => {
       stubPointer(true);
-      renderDesktopBar();
+      renderBar();
 
       expect(screen.queryByRole('button', { name: 'Complete chore' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Chore actions' })).toBeNull();
