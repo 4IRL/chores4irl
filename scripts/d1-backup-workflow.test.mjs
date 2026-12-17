@@ -67,10 +67,18 @@ describe('d1-backup.yml shape', () => {
   it('has the name, triggers, permissions, concurrency and job settings', () => {
     assert.equal(workflow.name, 'D1 Backup');
     assert.deepEqual(workflow.on.schedule, [{ cron: '17 10 * * 0' }]);
-    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['keep']);
+    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['keep', 'target']);
     assert.equal(String(workflow.on.workflow_dispatch.inputs.keep.default), '8');
+    const target = workflow.on.workflow_dispatch.inputs.target;
+    assert.equal(target.type, 'choice');
+    assert.equal(target.default, 'backup');
+    assert.deepEqual(target.options, ['backup', 'notifs-apply']);
+    assert.equal(job.if, "github.event_name == 'schedule' || inputs.target == 'backup'");
     assert.deepEqual(workflow.permissions, { contents: 'read' });
-    assert.deepEqual(workflow.concurrency, { group: 'd1-backup', 'cancel-in-progress': false });
+    assert.deepEqual(workflow.concurrency, {
+      group: "${{ inputs.target == 'notifs-apply' && 'd1-backup-notifs-apply' || 'd1-backup' }}",
+      'cancel-in-progress': false,
+    });
     assert.equal(job['timeout-minutes'], 20);
     assert.equal(job['runs-on'], 'ubuntu-latest');
     assert.equal(String(workflow.env.WRANGLER_SEND_METRICS), 'false');
@@ -365,5 +373,68 @@ describe('d1-backup.yml notify', () => {
     }
     assert.deepEqual(Object.keys(step.env), ['D1_BACKUP_ALERT_WEBHOOK']);
     assert.ok(!/secrets\.(?!D1_BACKUP_ALERT_WEBHOOK)/.test(text(step)));
+  });
+});
+
+describe('d1-backup.yml notifs-apply', () => {
+  const apply = workflow.jobs['notifs-apply'];
+  const applyStep = () => apply.steps.find((s) => String(s.uses ?? '').includes('4irl-notifs'));
+
+  it('is dispatch-only, main-only and the only job with id-token', () => {
+    assert.deepEqual(Object.keys(workflow.jobs).sort(), ['backup', 'notifs-apply']);
+    assert.equal(
+      apply.if,
+      "github.event_name == 'workflow_dispatch' && inputs.target == 'notifs-apply' && github.ref == 'refs/heads/main'",
+    );
+    assert.deepEqual(apply.permissions, { contents: 'read', 'id-token': 'write' });
+    assert.equal(apply.environment, undefined);
+    assert.equal(job.permissions, undefined);
+    assert.equal(job.environment, undefined);
+    assert.ok(Number.isInteger(apply['timeout-minutes']));
+    assert.equal(anyKey(job, 'id-token'), false);
+  });
+
+  it('pins actions to a sha and passes the exact exchange inputs', () => {
+    for (const step of apply.steps) {
+      if (step.uses) assert.match(step.uses, /@[0-9a-f]{40}/, `${step.name} is not SHA-pinned`);
+    }
+    assert.equal(apply.steps[0].with['persist-credentials'], false);
+    const step = applyStep();
+    assert.match(step.uses, /^4IRL\/4irl-notifs\/\.github\/actions\/notifs-app@[0-9a-f]{40}$/);
+    assert.deepEqual(step.with, {
+      app_id: 'chores4irlbackup',
+      delivery_url: 'https://notifs-delivery.4irl.app',
+      access_client_id: '${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_ID }}',
+      access_client_secret: '${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_SECRET }}',
+      manifest: '.notifs/manifest.json',
+      apply: 'true',
+    });
+  });
+
+  it('bounds every step with an integer timeout below the job timeout', () => {
+    assert.deepEqual(
+      apply.steps.map((step) => step['timeout-minutes']),
+      [1, 3],
+    );
+    let stepTimeoutSum = 0;
+    for (const step of apply.steps) {
+      assert.ok(Number.isInteger(step['timeout-minutes']), `${step.name} lacks timeout-minutes`);
+      stepTimeoutSum += step['timeout-minutes'];
+    }
+    assert.ok(Number.isInteger(apply['timeout-minutes']), 'notifs-apply job lacks timeout-minutes');
+    assert.ok(
+      stepTimeoutSum < apply['timeout-minutes'],
+      `step timeouts ${stepTimeoutSum} not below job ${apply['timeout-minutes']}`,
+    );
+  });
+
+  it('references secrets only in with: or env:', () => {
+    for (const step of apply.steps) {
+      assert.ok(!JSON.stringify(step.run ?? '').includes('secrets.'), `${step.name} run uses secrets`);
+      const used = [...JSON.stringify(step).matchAll(/secrets\.(\w+)/g)].map((m) => m[1]);
+      for (const name of used) {
+        assert.match(name, /^NOTIFS_DELIVERY_ACCESS_CLIENT_(ID|SECRET)$/);
+      }
+    }
   });
 });

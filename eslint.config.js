@@ -12,6 +12,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/.wrangler/**',
       '.claude/**',
+      'notifs-src/**',
       'reference/**',
       'backend/worker-configuration.d.ts',
       'backend/migrations/**',

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -18,6 +19,29 @@ const stepNamed = (name) => {
   return job.steps[index];
 };
 const norm = (s) => String(s).replace(/\s+/g, '');
+
+// Every 4irl-notifs ref in a workflow's text, read per step from the parsed YAML: the `@<ref>` of a
+// `uses: 4IRL/4irl-notifs/...` step and the `with.ref` of a `with.repository: 4IRL/4irl-notifs` checkout
+// (a checkout with no `ref` yields '' so it fails the 40-hex check). Case-insensitive, like GitHub.
+const notifsRefs = (text) => {
+  const refs = [];
+  for (const job of Object.values(parse(text).jobs ?? {})) {
+    for (const step of job.steps ?? []) {
+      const used = String(step.uses ?? '').match(/^4IRL\/4irl-notifs\/[^@]+@(.*)$/i);
+      if (used) refs.push(used[1]);
+      if (/^4IRL\/4irl-notifs$/i.test(String(step.with?.repository ?? '')))
+        refs.push(String(step.with.ref ?? ''));
+    }
+  }
+  return refs;
+};
+
+// One pin: at least one ref, every ref a 40-hex sha, all identical.
+const assertOnePin = (refs, label) => {
+  assert.ok(refs.length >= 1, `${label}: no 4irl-notifs reference`);
+  for (const sha of refs) assert.match(sha, /^[0-9a-f]{40}$/, `${label}: ref '${sha}' is not a 40-hex sha`);
+  assert.equal(new Set(refs).size, 1, `${label}: 4irl-notifs refs differ: ${[...new Set(refs)].join(', ')}`);
+};
 
 const RESTORE = 'Record D1 restore point';
 const APPLY = 'Apply D1 migrations';
@@ -129,14 +153,38 @@ describe('ci.yml deploy-backend migrations', () => {
   });
 
   it('uses the notifs-app action only in deploy-backend', () => {
-    const uses = (j) => (j.steps ?? []).filter((step) => /notifs-app/.test(String(step.uses ?? '')));
+    const uses = (job) => (job.steps ?? []).filter((step) => /notifs-app/.test(String(step.uses ?? '')));
     assert.equal(uses(job).length, 1, 'deploy-backend must have exactly one notifs-app use');
-    for (const [name, j] of Object.entries(workflow.jobs)) {
+    for (const [name, job] of Object.entries(workflow.jobs)) {
       if (name === 'deploy-backend') continue;
-      for (const step of j.steps ?? []) {
+      for (const step of job.steps ?? []) {
         assert.doesNotMatch(String(step.uses ?? ''), /notifs-app/, `${name} uses notifs-app`);
       }
     }
+  });
+
+  it('pins every 4irl-notifs reference to one identical sha', () => {
+    const read = (file) => fs.readFileSync(path.join(REPO_ROOT, '.github/workflows', file), 'utf8');
+    const ci = notifsRefs(read('ci.yml'));
+    assertOnePin([...ci, ...notifsRefs(read('d1-backup.yml'))], 'ci.yml + d1-backup.yml');
+  });
+
+  it('the pin check accepts equal shas and rejects mismatched, unpinned or non-hex refs', () => {
+    const sha1 = 'a'.repeat(40);
+    const sha2 = 'b'.repeat(40);
+    const wf = (steps) => `jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n${steps}`;
+    const action = (sha) => `      - uses: 4IRL/4irl-notifs/.github/actions/notifs-app@${sha}\n`;
+    const checkout = (ref) =>
+      `      - uses: actions/checkout@x\n        with:\n          repository: 4IRL/4irl-notifs\n${ref}`;
+    const mixed = notifsRefs(wf(action(sha1) + checkout(`          ref: ${sha2}\n`)));
+    assert.deepEqual(mixed, [sha1, sha2]);
+    assert.throws(() => assertOnePin(mixed, 'fixture'), /differ/);
+    assert.doesNotThrow(() =>
+      assertOnePin(notifsRefs(wf(action(sha1) + checkout(`          ref: ${sha1}\n`))), 'f'),
+    );
+    assert.throws(() => assertOnePin(notifsRefs(wf(checkout(''))), 'fixture'), /40-hex/);
+    assert.throws(() => assertOnePin(notifsRefs(wf(action('main'))), 'fixture'), /40-hex/);
+    assert.throws(() => assertOnePin([], 'fixture'), /no 4irl-notifs/);
   });
 
   it('cancels in-progress runs only for pull requests', () => {
@@ -144,5 +192,73 @@ describe('ci.yml deploy-backend migrations', () => {
       norm(workflow.concurrency['cancel-in-progress']),
       norm("${{ github.event_name == 'pull_request' }}"),
     );
+  });
+});
+
+describe('ci.yml lint job steps', () => {
+  const lintSteps = workflow.jobs.lint.steps;
+  const lintIndex = (name) => lintSteps.findIndex((step) => step.name === name);
+
+  it('sets up Go (sha-pinned, 1.26.0) before running make lint-actions', () => {
+    const goIndex = lintIndex('Set up Go');
+    const actionsIndex = lintIndex('Lint workflows');
+    assert.ok(goIndex >= 0, 'lint job has no Set up Go step');
+    assert.ok(actionsIndex >= 0, 'lint job has no Lint workflows step');
+    assert.ok(goIndex < actionsIndex, `Set up Go (${goIndex}) must precede Lint workflows (${actionsIndex})`);
+    assert.match(String(lintSteps[goIndex].uses), /^actions\/setup-go@[0-9a-f]{40}(\s|$)/);
+    assert.equal(String(lintSteps[goIndex].with?.['go-version']), '1.26.0');
+    assert.equal(lintSteps[actionsIndex].run, 'make lint-actions');
+  });
+
+  it('checks out the 4irl-notifs tooling before linting the notifs manifest', () => {
+    const checkoutIndex = lintIndex('Check out 4irl-notifs tooling');
+    const manifestIndex = lintIndex('Lint notifs manifest');
+    assert.ok(checkoutIndex >= 0, 'lint job has no 4irl-notifs tooling checkout step');
+    assert.ok(manifestIndex >= 0, 'lint job has no Lint notifs manifest step');
+    assert.ok(
+      checkoutIndex < manifestIndex,
+      `tooling checkout (${checkoutIndex}) must precede Lint notifs manifest (${manifestIndex})`,
+    );
+    const checkout = lintSteps[checkoutIndex];
+    assert.match(String(checkout.uses), /^actions\/checkout@[0-9a-f]{40}(\s|$)/);
+    assert.equal(checkout.with?.repository, '4IRL/4irl-notifs');
+    assert.equal(checkout.with?.['persist-credentials'], false);
+    assert.equal(checkout.with?.path, 'notifs-src');
+    const lintRun = String(lintSteps[manifestIndex].run);
+    assert.ok(lintRun.includes('--target app'), lintRun);
+    assert.ok(lintRun.includes('.notifs/manifest.json'), lintRun);
+  });
+});
+
+describe('Makefile lint-manifest guard', () => {
+  const runLintManifest = (notifsSrc) => {
+    const result = spawnSync('make', ['--no-print-directory', 'lint-manifest', `NOTIFS_SRC=${notifsSrc}`], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: { ...process.env, MAKEFLAGS: '', MAKELEVEL: '' },
+    });
+    return { status: result.status, output: `${result.stdout}${result.stderr}` };
+  };
+
+  it('exits 2 with a usage message when NOTIFS_SRC is unset', () => {
+    const result = runLintManifest('');
+    assert.equal(result.status, 2);
+    assert.ok(result.output.includes('usage: make lint-manifest NOTIFS_SRC='), result.output);
+  });
+
+  it('exits 2 with a usage message when NOTIFS_SRC is not a directory', () => {
+    const result = runLintManifest('/nonexistent-notifs-src');
+    assert.equal(result.status, 2);
+    assert.ok(result.output.includes('usage: make lint-manifest NOTIFS_SRC='), result.output);
+    assert.ok(result.output.includes('/nonexistent-notifs-src'), result.output);
+  });
+
+  it('lists lint-actions as a prerequisite of the lint target', () => {
+    const makefile = fs.readFileSync(path.join(REPO_ROOT, 'Makefile'), 'utf8');
+    const lintLine = makefile.split('\n').find((line) => line.startsWith('lint:'));
+    assert.ok(lintLine !== undefined, 'Makefile has no lint target');
+    const prerequisites = lintLine.slice('lint:'.length).split('##')[0].trim().split(/\s+/);
+    assert.ok(prerequisites.includes('lint-actions'), lintLine);
   });
 });

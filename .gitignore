@@ -15,3 +15,4 @@ changelog/
 backups/
 .claude/worktrees/
 .worktree.env
+notifs-src/
