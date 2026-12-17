@@ -102,7 +102,9 @@ export default function RowActionsMenu({ onEdit, onDelete, disabled = false }: R
         closeAndFocusTrigger();
         break;
       case 'Tab':
-        setOpen(false);
+        // No preventDefault: refocusing the trigger first lets the browser's Tab (or Shift+Tab)
+        // move on from a mounted element instead of the item that unmounts.
+        closeAndFocusTrigger();
         break;
     }
   }

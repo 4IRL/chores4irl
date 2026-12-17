@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { isModalDialogOpen } from '@utils/openDialog';
 import RowActionsMenu from './RowActionsMenu';
@@ -150,12 +150,21 @@ describe('RowActionsMenu', () => {
     expect(screen.queryByTestId('row-actions-backdrop')).toBeNull();
   });
 
-  it('closes on Tab from an item', async () => {
-    const { user, trigger } = setup();
-    await user.click(trigger);
-    await user.tab();
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
+  // user-event resolves its Tab destination from the original (now unmounted) item, so the keydown
+  // is fired directly: the browser's own Tab then moves on from wherever focus sits.
+  it.each([[false], [true]])(
+    'closes on Tab from an item and leaves focus on the menu button, shiftKey=%s',
+    async (shiftKey) => {
+      const { user, trigger } = setup();
+      await user.click(trigger);
+      const notPrevented = fireEvent.keyDown(editItem(), { key: 'Tab', shiftKey });
+      expect(notPrevented).toBe(true);
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).not.toHaveAttribute('role', 'menuitem');
+      expect(trigger).toHaveFocus();
+    },
+  );
 
   it('runs Edit once, closes and returns focus to the menu button', async () => {
     const { user, trigger, onEdit, onDelete } = setup();
