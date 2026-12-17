@@ -441,17 +441,20 @@ describe('ChoreTimerBar', () => {
   describe('desktop row actions (fine pointer)', () => {
     function renderBar({ isSimulating = false } = {}) {
       const props = { onComplete: vi.fn(), onDelete: vi.fn(), onEdit: vi.fn() };
+      const onAncestorClick = vi.fn();
       render(
-        <ChoreTimerBar
-          chore={chore}
-          day={new Date('2026-07-01T00:00:00.000Z')}
-          householdTimezone="UTC"
-          isSimulating={isSimulating}
-          swipeStyle="ios"
-          {...props}
-        />,
+        <div onClick={onAncestorClick}>
+          <ChoreTimerBar
+            chore={chore}
+            day={new Date('2026-07-01T00:00:00.000Z')}
+            householdTimezone="UTC"
+            isSimulating={isSimulating}
+            swipeStyle="ios"
+            {...props}
+          />
+        </div>,
       );
-      return props;
+      return { ...props, onAncestorClick };
     }
 
     it('completes the chore at the click time from the "Complete chore" button', async () => {
@@ -465,6 +468,17 @@ describe('ChoreTimerBar', () => {
       expect(onComplete).toHaveBeenCalledWith(chore.id, expect.any(Date));
       const completedAt = onComplete.mock.calls[0][1] as Date;
       expect(Math.abs(completedAt.getTime() - Date.now())).toBeLessThan(5000);
+    });
+
+    it('keeps the "Complete chore" click from bubbling past the row', async () => {
+      stubPointer(false);
+      const user = userEvent.setup();
+      const { onComplete, onAncestorClick } = renderBar();
+
+      await user.click(screen.getByRole('button', { name: 'Complete chore' }));
+
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(onAncestorClick).not.toHaveBeenCalled();
     });
 
     it('keeps Edit and Delete behind the "Chore actions" menu', () => {
