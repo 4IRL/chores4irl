@@ -19,6 +19,29 @@ const stepNamed = (name) => {
 };
 const norm = (s) => String(s).replace(/\s+/g, '');
 
+// Every 4irl-notifs ref in a workflow's text, read per step from the parsed YAML: the `@<ref>` of a
+// `uses: 4IRL/4irl-notifs/...` step and the `with.ref` of a `with.repository: 4IRL/4irl-notifs` checkout
+// (a checkout with no `ref` yields '' so it fails the 40-hex check). Case-insensitive, like GitHub.
+const notifsRefs = (text) => {
+  const refs = [];
+  for (const j of Object.values(parse(text).jobs ?? {})) {
+    for (const step of j.steps ?? []) {
+      const used = String(step.uses ?? '').match(/^4IRL\/4irl-notifs\/[^@]+@(.*)$/i);
+      if (used) refs.push(used[1]);
+      if (/^4IRL\/4irl-notifs$/i.test(String(step.with?.repository ?? '')))
+        refs.push(String(step.with.ref ?? ''));
+    }
+  }
+  return refs;
+};
+
+// One pin: at least one ref, every ref a 40-hex sha, all identical.
+const assertOnePin = (refs, label) => {
+  assert.ok(refs.length >= 1, `${label}: no 4irl-notifs reference`);
+  for (const sha of refs) assert.match(sha, /^[0-9a-f]{40}$/, `${label}: ref '${sha}' is not a 40-hex sha`);
+  assert.equal(new Set(refs).size, 1, `${label}: 4irl-notifs refs differ: ${[...new Set(refs)].join(', ')}`);
+};
+
 const RESTORE = 'Record D1 restore point';
 const APPLY = 'Apply D1 migrations';
 const DEPLOY = 'Deploy Worker';
@@ -137,6 +160,31 @@ describe('ci.yml deploy-backend migrations', () => {
         assert.doesNotMatch(String(step.uses ?? ''), /notifs-app/, `${name} uses notifs-app`);
       }
     }
+  });
+
+  it('pins every 4irl-notifs reference to one identical sha', () => {
+    const read = (file) => fs.readFileSync(path.join(REPO_ROOT, '.github/workflows', file), 'utf8');
+    const ci = notifsRefs(read('ci.yml'));
+    assert.ok(ci.length >= 1, 'ci.yml must reference 4irl-notifs at least once');
+    assertOnePin([...ci, ...notifsRefs(read('d1-backup.yml'))], 'ci.yml + d1-backup.yml');
+  });
+
+  it('the pin check accepts equal shas and rejects mismatched, unpinned or non-hex refs', () => {
+    const sha1 = 'a'.repeat(40);
+    const sha2 = 'b'.repeat(40);
+    const wf = (steps) => `jobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n${steps}`;
+    const action = (sha) => `      - uses: 4IRL/4irl-notifs/.github/actions/notifs-app@${sha}\n`;
+    const checkout = (ref) =>
+      `      - uses: actions/checkout@x\n        with:\n          repository: 4IRL/4irl-notifs\n${ref}`;
+    const mixed = notifsRefs(wf(action(sha1) + checkout(`          ref: ${sha2}\n`)));
+    assert.deepEqual(mixed, [sha1, sha2]);
+    assert.throws(() => assertOnePin(mixed, 'fixture'), /differ/);
+    assert.doesNotThrow(() =>
+      assertOnePin(notifsRefs(wf(action(sha1) + checkout(`          ref: ${sha1}\n`))), 'f'),
+    );
+    assert.throws(() => assertOnePin(notifsRefs(wf(checkout(''))), 'fixture'), /40-hex/);
+    assert.throws(() => assertOnePin(notifsRefs(wf(action('main'))), 'fixture'), /40-hex/);
+    assert.throws(() => assertOnePin([], 'fixture'), /no 4irl-notifs/);
   });
 
   it('cancels in-progress runs only for pull requests', () => {

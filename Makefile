@@ -9,7 +9,7 @@ PASSPHRASE_ENV ?= D1_BACKUP_PASSPHRASE
 
 .PHONY: help install dev build worktree-new worktree-rm \
         test test-backend test-frontend test-scripts test-e2e typecheck-backend \
-        lint lint-fix format format-check \
+        lint lint-actions lint-manifest lint-fix format format-check \
         migrate-local migrate-remote migrate-list migrate-list-remote migrate-new \
         backup-restore-local
 
@@ -60,8 +60,24 @@ test-e2e: ## Run Playwright end-to-end tests
 
 # ── Lint / format ─────────────────────────────────────────────────────────────
 
-lint: ## Lint the repo (eslint)
+lint: lint-actions ## Lint the repo (eslint, plus actionlint on the workflows)
 	$(NPM_ROOT) lint
+
+lint-actions: ## Lint .github/workflows with actionlint (needs Go and network for the module cache)
+	go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 ./.github/workflows/*.yml
+
+lint-manifest: ## Lint .notifs/manifest.json with the pinned 4irl-notifs tooling (NOTIFS_SRC=<4irl-notifs checkout at the ci.yml pin>)
+	@if [ -z "$(NOTIFS_SRC)" ] || [ ! -d "$(NOTIFS_SRC)" ]; then \
+		echo "usage: make lint-manifest NOTIFS_SRC=<path to a 4irl-notifs checkout at the ci.yml pin> (unset or not a directory: '$(NOTIFS_SRC)')" >&2; \
+		exit 2; \
+	fi
+	@pin="$$(sed -n 's|.*4IRL/4irl-notifs/\.github/actions/notifs-app@\([0-9a-f]\{40\}\).*|\1|p' .github/workflows/ci.yml | head -n 1)"; \
+	head="$$(git -C "$(NOTIFS_SRC)" rev-parse HEAD)"; \
+	if [ -z "$$pin" ] || [ "$$head" != "$$pin" ]; then \
+		echo "NOTIFS_SRC HEAD '$$head' differs from the ci.yml pin '$$pin'" >&2; \
+		exit 2; \
+	fi
+	node "$(NOTIFS_SRC)/scripts/onboard.mjs" lint --manifest .notifs/manifest.json --target app
 
 lint-fix: ## Lint and auto-fix (eslint --fix)
 	$(NPM_ROOT) lint:fix

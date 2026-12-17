@@ -550,7 +550,7 @@ through `mockFetch` instead.
 to `main`.
 
 ```
-lint (eslint + prettier --check)
+lint (actionlint via `make lint-actions` + eslint + prettier --check)
   ├─→ test-backend (vitest, real Miniflare D1)
   └─→ test-frontend (vitest, jsdom)
         └─→ test-e2e (playwright, needs both test jobs; 20 min job timeout)
@@ -569,7 +569,11 @@ lint + test-frontend ──→ deploy-preview  (PR only, not dependabot[bot]: pa
   deploy would only fail. Nothing `needs:` this job, so the skip cascades nowhere.
 - All jobs pin third-party Actions to a commit SHA (not a tag) — check `.github/dependabot.yml` for how
   those get bumped. The `notifs-app` pin follows a 4irl-notifs commit with no release tag, so Dependabot
-  cannot bump it and it is updated by hand when the action changes.
+  cannot bump it and it is updated by hand when the action changes. The pin is `69e5fd608e9377682007b9cdebe5e479a91bbca1`
+  (4irl-notifs main @ 69e5fd6, the runtime-form tooling); a `ci-workflow.test.mjs` test keeps every
+  `4IRL/4irl-notifs` ref in `ci.yml` and `d1-backup.yml` on one identical sha. The `lint` job sets up Go and runs
+  `make lint-actions` (actionlint v1.7.12; `make lint` includes it). `make lint-manifest NOTIFS_SRC=<checkout at the pin>`
+  lints `.notifs/manifest.json` and refuses a checkout whose HEAD differs from the pin.
 - `deploy-backend` starts with an `Exchange notifs app key` step (`id: notifs`, right after
   `Install dependencies`, before the D1 steps). It uses the pinned `4IRL/4irl-notifs` `notifs-app`
   composite action to trade a GitHub OIDC token for the app's `dak_` delivery key. `deploy-backend` is the
