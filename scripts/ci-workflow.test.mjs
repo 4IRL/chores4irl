@@ -196,6 +196,41 @@ describe('ci.yml deploy-backend migrations', () => {
   });
 });
 
+describe('ci.yml lint job steps', () => {
+  const lintSteps = workflow.jobs.lint.steps;
+  const lintIndex = (name) => lintSteps.findIndex((step) => step.name === name);
+
+  it('sets up Go (sha-pinned, 1.26.0) before running make lint-actions', () => {
+    const goIndex = lintIndex('Set up Go');
+    const actionsIndex = lintIndex('Lint workflows');
+    assert.ok(goIndex >= 0, 'lint job has no Set up Go step');
+    assert.ok(actionsIndex >= 0, 'lint job has no Lint workflows step');
+    assert.ok(goIndex < actionsIndex, `Set up Go (${goIndex}) must precede Lint workflows (${actionsIndex})`);
+    assert.match(String(lintSteps[goIndex].uses), /^actions\/setup-go@[0-9a-f]{40}(\s|$)/);
+    assert.equal(String(lintSteps[goIndex].with?.['go-version']), '1.26.0');
+    assert.equal(lintSteps[actionsIndex].run, 'make lint-actions');
+  });
+
+  it('checks out the 4irl-notifs tooling before linting the notifs manifest', () => {
+    const checkoutIndex = lintIndex('Check out 4irl-notifs tooling');
+    const manifestIndex = lintIndex('Lint notifs manifest');
+    assert.ok(checkoutIndex >= 0, 'lint job has no 4irl-notifs tooling checkout step');
+    assert.ok(manifestIndex >= 0, 'lint job has no Lint notifs manifest step');
+    assert.ok(
+      checkoutIndex < manifestIndex,
+      `tooling checkout (${checkoutIndex}) must precede Lint notifs manifest (${manifestIndex})`,
+    );
+    const checkout = lintSteps[checkoutIndex];
+    assert.match(String(checkout.uses), /^actions\/checkout@[0-9a-f]{40}(\s|$)/);
+    assert.equal(checkout.with?.repository, '4IRL/4irl-notifs');
+    assert.equal(checkout.with?.['persist-credentials'], false);
+    assert.equal(checkout.with?.path, 'notifs-src');
+    const lintRun = String(lintSteps[manifestIndex].run);
+    assert.ok(lintRun.includes('--target app'), lintRun);
+    assert.ok(lintRun.includes('.notifs/manifest.json'), lintRun);
+  });
+});
+
 describe('Makefile lint-manifest guard', () => {
   const runLintManifest = (notifsSrc) => {
     const result = spawnSync('make', ['--no-print-directory', 'lint-manifest', `NOTIFS_SRC=${notifsSrc}`], {
