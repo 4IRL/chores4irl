@@ -12,11 +12,11 @@ const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, '.notifs/manife
 const workflow = parse(fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/d1-backup.yml'), 'utf8'));
 
 // Shape rules for this app's manifest, applied to the real file and to inline fixtures.
-const violations = (manifest) => {
+const violations = (candidate) => {
   const problems = [];
-  if (manifest.app_id !== APP_ID) problems.push('app_id');
+  if (candidate.app_id !== APP_ID) problems.push('app_id');
   const names = new Set();
-  for (const dest of manifest.destinations ?? []) {
+  for (const dest of candidate.destinations ?? []) {
     names.add(dest.name);
     if (!String(dest.name).startsWith(`${APP_ID}_`)) problems.push(`prefix:${dest.name}`);
     if (dest.registered === 'runtime') {
@@ -25,7 +25,7 @@ const violations = (manifest) => {
       }
     }
   }
-  for (const route of manifest.routes ?? []) {
+  for (const route of candidate.routes ?? []) {
     for (const name of route.destinations ?? []) {
       if (!names.has(name)) problems.push(`route:${name}`);
     }
@@ -71,24 +71,24 @@ describe('manifest rules (fixtures)', () => {
   });
 
   it('rejects a destination name without the app prefix', () => {
-    const manifest = base();
-    manifest.destinations[0].name = 'other_ops';
-    manifest.routes[0].destinations = ['other_ops'];
-    assert.deepEqual(violations(manifest), ['prefix:other_ops']);
+    const candidate = base();
+    candidate.destinations[0].name = 'other_ops';
+    candidate.routes[0].destinations = ['other_ops'];
+    assert.deepEqual(violations(candidate), ['prefix:other_ops']);
   });
 
   it('rejects a runtime destination carrying secrets', () => {
-    const manifest = base();
-    manifest.destinations[0].secrets = { url: 'x' };
-    assert.deepEqual(violations(manifest), [`runtime-secrets:${APP_ID}_ops`]);
+    const candidate = base();
+    candidate.destinations[0].secrets = { url: 'x' };
+    assert.deepEqual(violations(candidate), [`runtime-secrets:${APP_ID}_ops`]);
   });
 
   it('rejects a runtime destination carrying config or enabled, and a wrong app id', () => {
-    const manifest = base();
-    manifest.destinations[0].config = {};
-    manifest.destinations[0].enabled = true;
-    manifest.app_id = 'chores4irl';
-    assert.deepEqual(violations(manifest), [
+    const candidate = base();
+    candidate.destinations[0].config = {};
+    candidate.destinations[0].enabled = true;
+    candidate.app_id = 'chores4irl';
+    assert.deepEqual(violations(candidate), [
       'app_id',
       `runtime-config:${APP_ID}_ops`,
       `runtime-enabled:${APP_ID}_ops`,
@@ -96,8 +96,8 @@ describe('manifest rules (fixtures)', () => {
   });
 
   it('rejects a route to an undeclared destination', () => {
-    const manifest = base();
-    manifest.routes[0].destinations = [`${APP_ID}_missing`];
-    assert.deepEqual(violations(manifest), [`route:${APP_ID}_missing`]);
+    const candidate = base();
+    candidate.routes[0].destinations = [`${APP_ID}_missing`];
+    assert.deepEqual(violations(candidate), [`route:${APP_ID}_missing`]);
   });
 });
