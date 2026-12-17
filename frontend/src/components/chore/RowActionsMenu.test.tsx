@@ -54,15 +54,21 @@ describe('RowActionsMenu', () => {
     expect(deleteItem()).toHaveFocus();
   });
 
-  it('keeps focus on a real item when the edit item disappears while open', async () => {
-    const { user, trigger, rerender } = setup();
-    await user.click(trigger);
-    await user.keyboard('{ArrowDown}');
-    expect(deleteItem()).toHaveFocus();
-    rerender({ onEdit: undefined });
-    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
-    expect(deleteItem()).toHaveFocus();
-  });
+  it.each([
+    ['Edit', '', editItem],
+    ['Delete', '{ArrowDown}', deleteItem],
+  ])(
+    'keeps focus on Delete when the edit item disappears while %s is focused',
+    async (_focused, keys, focusedItem) => {
+      const { user, trigger, rerender } = setup();
+      await user.click(trigger);
+      if (keys) await user.keyboard(keys);
+      expect(focusedItem()).toHaveFocus();
+      rerender({ onEdit: undefined });
+      expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+      expect(deleteItem()).toHaveFocus();
+    },
+  );
 
   it('closes on a second click of the menu button without letting the click reach the row', async () => {
     const { user, trigger, parentSpy } = setup();
@@ -219,14 +225,6 @@ describe('RowActionsMenu', () => {
     expect(trigger).toBeDisabled();
     await user.click(trigger);
     expect(screen.queryByRole('menu')).toBeNull();
-  });
-
-  it('moves focus to Delete when the focused edit item disappears while open', async () => {
-    const { user, trigger, rerender } = setup();
-    await user.click(trigger);
-    expect(editItem()).toHaveFocus();
-    rerender({ onEdit: undefined });
-    expect(deleteItem()).toHaveFocus();
   });
 
   it('closes an open menu when the button becomes disabled', async () => {

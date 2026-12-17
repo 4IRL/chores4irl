@@ -43,9 +43,10 @@ export default function RowActionsMenu({ onEdit, onDelete, disabled = false }: R
   ];
   const lastIndex = items.length - 1;
 
-  // Clamped so focus stays on a real item when the item list shrinks while open.
+  // lastIndex re-runs the effect when the list shrinks: a removed, focused Edit hands focus to
+  // Delete (now index 0); an out-of-range index is a no-op because the keyed Delete node keeps focus.
   useEffect(() => {
-    if (open) itemRefs.current[Math.min(focusIndex, lastIndex)]?.focus();
+    if (open) itemRefs.current[focusIndex]?.focus();
   }, [open, focusIndex, lastIndex]);
 
   function openMenu(index: number) {
