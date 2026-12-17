@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, waitFor, cleanup, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ChoresView from './ChoresView';
+import { clickRowAction } from '../../test/rowActions';
 import { clearChoresCache } from '../../cache/choresCache';
 
 vi.mock('@utils/deviceTimezone', () => ({
@@ -165,7 +166,7 @@ describe('ChoresView search', () => {
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
     await userEvent.type(screen.getByLabelText('Search chores'), 'dishes');
     expect(screen.queryByText('Vacuum')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByLabelText('Edit chore'));
+    await clickRowAction(userEvent.setup(), screen.getByTestId('chore-row'), 'Edit chore');
     // The modal opens with the chore found in the unfiltered list.
     expect(await screen.findByLabelText('Name')).toHaveValue('Dishes');
   });

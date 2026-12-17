@@ -78,6 +78,7 @@ frontend/         React SPA — Cloudflare Pages
     hooks/useChoreRefresh.ts  Live refresh triggers: focus/visibility re-pull, 30 s poll, holds (see "Live refresh")
     hooks/useScrollPastThreshold.ts  True once window.scrollY > 80 (re-renders only when it flips)
     components/chore/ScrollToTopButton.tsx  Floating fade-gated scroll-to-top button (right-4, z-30)
+    components/chore/RowActionsMenu.tsx  Desktop (fine-pointer) row ⋮ menu: Edit / Delete, APG menu button, z-40 panel over a z-35 click-swallowing backdrop; the open menu's ⋮ button lifts to z-36
   vite.config.ts              Dev proxy to backend (:8787 default), PWA manifest/workbox config
 
 e2e/               Playwright end-to-end tests (own JWKS fixture server, own signed-JWT helper)
@@ -872,6 +873,7 @@ A device shows other members' chore changes without a reload. `useChoreRefresh`
 | Change the join-request (member-requests-new-user) workflow                                 | `backend/src/join-requests.ts`, `backend/src/routes/members.ts` (`POST /requests`), `backend/src/routes/admin.ts` (`/join-requests/*`), `frontend/src/components/admin/AddMemberModal.tsx`, `frontend/src/components/admin/JoinRequestsSection.tsx`                                                                                                             |
 | Change the household name/switcher shown in the admin panel                                 | `frontend/src/components/admin/HouseholdSection.tsx` (uses the same `switchHousehold` plumbing as `NavBar.tsx`, threaded through `App.tsx`/`AdminPanel.tsx`)                                                                                                                                                                                                    |
 | Change the floating scroll-to-top button                                                    | `frontend/src/hooks/useScrollPastThreshold.ts`, `frontend/src/components/chore/ScrollToTopButton.tsx`, `ChoresView.tsx` (focus-target sentinel, `deckHidden` gating)                                                                                                                                                                                            |
+| Change a chore row's actions (desktop Complete + ⋮ menu, touch swipe)                       | `frontend/src/components/chore/ChoreTimerBar.tsx` (branches on `useIsTouchDevice`), `frontend/src/components/chore/RowActionsMenu.tsx`                                                                                                                                                                                                                          |
 | Change the chore-name search box or its filtering                                           | `frontend/src/hooks/useChoreSearch.ts`, `frontend/src/components/chore/ChoreSearchInput.tsx`, `ChoresView.tsx` (empty-state precedence, the no-match "Show all chores" also clears the status filter); the query state is lifted into `Layout` in `frontend/src/App.tsx` (survives `/admin`, never persisted)                                                   |
 | Change the status filter strip or the idle reset to the default view                        | `frontend/src/components/nav/StatusCountStrip.tsx`, `frontend/src/hooks/useStatusFilter.ts`, `frontend/src/utils/choreStatusCounts.ts` (`choreStatusBucket`), `frontend/src/hooks/useIdleReset.ts`, `frontend/src/utils/openDialog.ts`, `App.tsx` (Layout's `statusFilter` and `handleIdle`); see [Status filter and idle reset](#status-filter-and-idle-reset) |
 | Change the chore swipe style setting (gear icon) or its iOS/Android swipe behavior          | `frontend/src/components/settings/SettingsModal.tsx`, `frontend/src/components/chore/ChoreTimerBar.tsx` (branches on `swipeStyle`), `backend/src/routes/me.ts` (`PATCH /swipe-style`), `backend/migrations/0010_add_swipe_style_to_users.sql`                                                                                                                   |
@@ -903,10 +905,13 @@ A device shows other members' chore changes without a reload. `useChoreRefresh`
   `min-h-dvh`) → `Home` `flex-1 flex flex-col px-4 pt-4 pb-0` → `ChoresView` root `flex-1 flex flex-col`
   → list `flex-1`; the deck spans full width with `-mx-4`. The deck wrapper and its frosted backing
   (`deck-fade` mask in `index.css`) are `pointer-events-none`; only the button takes pointer events. On
-  touch devices (`useIsTouchDevice`) the deck becomes `invisible` (still in flow, no layout shift) while the
-  search input is focused. `index.css` sets `html { scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom)) }`
-  so Tab and `scrollIntoView` never park a control under the deck. Z-order: deck 20, scroll-to-top 30,
-  toast 40, modals 50; the toast offset (`5.5rem` + safe-area) clears the deck. No `viewport-fit=cover`.
+  touch devices (`useIsTouchDevice`) the deck becomes `invisible` (still in flow, no layout shift) while
+  the search input is focused. `index.css` sets
+  `html { scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom)) }` so Tab and `scrollIntoView`
+  never park a control under the deck. Z-order: deck 20, scroll-to-top 30, row-actions backdrop 35, the
+  open row-actions ⋮ button 36 (so a second click toggles it closed), toast 40 and the desktop
+  row-actions menu 40 (the toast, later in the DOM, wins a tie), modals 50; the toast offset (`5.5rem` +
+  safe-area) clears the deck. No `viewport-fit=cover`.
 - **Tenant id never trusted from the client** — any new route touching household-scoped data must
   source `householdId` from `c.var.householdId`, not from a path/body/query param, even if a param of
   that name is present (re-validate it against the session instead, as `households.ts` does).

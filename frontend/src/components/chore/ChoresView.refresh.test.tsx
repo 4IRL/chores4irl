@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, waitFor, cleanup, within, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ChoresView from './ChoresView';
+import { clickRowAction } from '../../test/rowActions';
 import { createOutbox as createOutboxBase } from '../../outbox/outbox';
 import { readChoresCache, writeChoresCache, clearChoresCache } from '../../cache/choresCache';
 
@@ -271,7 +272,7 @@ async function waitForMountCacheWrite() {
 const renamedVacuum = (extra: object = {}) => [{ ...mockChores[0], name: 'Hoover', ...extra }, mockChores[1]];
 
 async function openEditVacuum(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+  await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
   await screen.findByRole('button', { name: 'Save Changes' });
 }
 
