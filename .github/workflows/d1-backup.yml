@@ -11,13 +11,19 @@ on:
         default: '8'
         type: string
       target:
-        description: Which job to run (notifs-apply registers the hub manifest; main only)
+        description: Which job to run (notifs-apply registers the hub manifest, alert-test sends a test alert; main only)
         required: false
         default: backup
         type: choice
         options:
           - backup
           - notifs-apply
+          - alert-test
+      fail_test:
+        description: Deliberately fail the backup job early (before any backup step) to test the failure alert
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -28,8 +34,8 @@ env:
   D1_BACKUP_KEEP: ${{ inputs.keep || '8' }}
 
 concurrency:
-  # a notifs-apply dispatch uses its own group so it can never displace a pending backup run
-  group: ${{ inputs.target == 'notifs-apply' && 'd1-backup-notifs-apply' || 'd1-backup' }}
+  # notifs-apply and alert-test dispatches share their own group so they can never displace a pending backup run
+  group: ${{ (inputs.target == 'notifs-apply' || inputs.target == 'alert-test') && 'd1-backup-notifs-apply' || 'd1-backup' }}
   cancel-in-progress: false
 
 jobs:
@@ -46,6 +52,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Forced failure (fail-test)
+        if: github.event_name == 'workflow_dispatch' && inputs.fail_test
+        timeout-minutes: 1
+        run: |
+          start=$(date +%s)
+          echo "start: $(date -u)"
+          echo "deliberate failure requested by the fail_test dispatch input; no backup data is touched"
+          echo "end: $(date -u) rc=1 duration=$(( $(date +%s) - start ))s"
+          exit 1
 
       - name: Set up Node
         timeout-minutes: 1
@@ -248,25 +264,6 @@ jobs:
           done <<< "$TO_DELETE"
           echo "end: $(date -u) rc=0 duration=$(( $(date +%s) - start ))s pruned=$COUNT keep=$D1_BACKUP_KEEP"
 
-      - name: Notify on failure
-        if: failure()
-        timeout-minutes: 1
-        env:
-          D1_BACKUP_ALERT_WEBHOOK: ${{ secrets.D1_BACKUP_ALERT_WEBHOOK }}
-        run: |
-          start=$(date +%s)
-          echo "start: $(date -u)"
-          if [ -z "$D1_BACKUP_ALERT_WEBHOOK" ]; then
-            echo "D1_BACKUP_ALERT_WEBHOOK secret unset" >&2
-            echo "end: $(date -u) rc=1 duration=$(( $(date +%s) - start ))s"
-            exit 1
-          fi
-          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          rc=0
-          curl --fail --silent --show-error --max-time 30 -X POST -H 'Content-Type: application/json' --data "{\"content\":\"D1 Backup failed: $RUN_URL\",\"text\":\"D1 Backup failed: $RUN_URL\",\"message\":\"D1 Backup failed: $RUN_URL\"}" "$D1_BACKUP_ALERT_WEBHOOK" || rc=$?
-          echo "end: $(date -u) rc=$rc duration=$(( $(date +%s) - start ))s"
-          exit "$rc"
-
   # Registers .notifs/manifest.json with the 4irl-notifs hub. Dispatch-only, main only.
   # The hub identity for app `chores4irlbackup` is bound to this repo + this workflow file
   # (d1-backup.yml) + refs/heads/main with no environment. It is a separate app id from
@@ -297,3 +294,106 @@ jobs:
           access_client_secret: ${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_SECRET }}
           manifest: .notifs/manifest.json
           apply: 'true'
+
+  # Failure alert through the hub. A separate job so the backup job (npm ci, wrangler, R2 and
+  # passphrase secrets) never holds an OIDC token for the chores4irlbackup binding. Runs only when
+  # backup failed; a cancelled backup sends no alert. The exchange has no manifest, so this path
+  # never applies anything. The backup job stays red whether or not this job succeeds.
+  alert:
+    needs: backup
+    if: always() && needs.backup.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        timeout-minutes: 1
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Exchange notifs key
+        id: notifs
+        timeout-minutes: 1
+        uses: 4IRL/4irl-notifs/.github/actions/notifs-app@69e5fd608e9377682007b9cdebe5e479a91bbca1 # 4irl-notifs main @ 69e5fd6
+        with:
+          app_id: chores4irlbackup
+          delivery_url: https://notifs-delivery.4irl.app
+          access_client_id: ${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_ID }}
+          access_client_secret: ${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_SECRET }}
+
+      - name: Notify on failure
+        if: always()
+        timeout-minutes: 1
+        env:
+          NOTIFS_APP_KEY: ${{ steps.notifs.outputs.key }}
+          NOTIFS_ACCESS_CLIENT_ID: ${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_ID }}
+          NOTIFS_ACCESS_CLIENT_SECRET: ${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_SECRET }}
+          NOTIFS_DELIVERY_URL: https://notifs-delivery.4irl.app
+        run: |
+          start=$(date +%s)
+          echo "start: $(date -u)"
+          rc=0
+          node scripts/d1-backup-alert.mjs || rc=$?
+          echo "end: $(date -u) rc=$rc duration=$(( $(date +%s) - start ))s"
+          exit "$rc"
+
+  # Sends a test alert through the hub without running a backup. Dispatch-only, main only.
+  alert-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'alert-test' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        timeout-minutes: 1
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Exchange notifs key
+        id: notifs
+        timeout-minutes: 1
+        uses: 4IRL/4irl-notifs/.github/actions/notifs-app@69e5fd608e9377682007b9cdebe5e479a91bbca1 # 4irl-notifs main @ 69e5fd6
+        with:
+          app_id: chores4irlbackup
+          delivery_url: https://notifs-delivery.4irl.app
+          access_client_id: ${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_ID }}
+          access_client_secret: ${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_SECRET }}
+
+      - name: Send test alert
+        timeout-minutes: 1
+        env:
+          NOTIFS_APP_KEY: ${{ steps.notifs.outputs.key }}
+          NOTIFS_ACCESS_CLIENT_ID: ${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_ID }}
+          NOTIFS_ACCESS_CLIENT_SECRET: ${{ secrets.NOTIFS_DELIVERY_ACCESS_CLIENT_SECRET }}
+          NOTIFS_DELIVERY_URL: https://notifs-delivery.4irl.app
+        run: |
+          start=$(date +%s)
+          echo "start: $(date -u)"
+          rc=0
+          node scripts/d1-backup-alert.mjs --test || rc=$?
+          echo "end: $(date -u) rc=$rc duration=$(( $(date +%s) - start ))s"
+          exit "$rc"
