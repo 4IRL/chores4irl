@@ -31,9 +31,14 @@ const SMOKE = 'Restore smoke check';
 const DELETE_FAILED = 'Delete failed backup object';
 const PRUNE = 'Prune old backups';
 const NOTIFY = 'Notify on failure';
+const FORCED = 'Forced failure (fail-test)';
+const FORCED_IF = "github.event_name == 'workflow_dispatch' && inputs.fail_test";
+// built from parts so no file spells the retired secret name
+const OLD_WEBHOOK = 'D1_BACKUP_' + 'ALERT_WEBHOOK';
 
 const ALL_NAMES = [
   CHECKOUT,
+  FORCED,
   SETUP_NODE,
   INSTALL,
   EXPORT,
@@ -45,7 +50,6 @@ const ALL_NAMES = [
   SMOKE,
   DELETE_FAILED,
   PRUNE,
-  NOTIFY,
 ];
 const R2_STEPS = [UPLOAD, VERIFY, DELETE_FAILED, PRUNE];
 const runs = () => job.steps.filter((s) => typeof s.run === 'string');
@@ -67,12 +71,15 @@ describe('d1-backup.yml shape', () => {
   it('has the name, triggers, permissions, concurrency and job settings', () => {
     assert.equal(workflow.name, 'D1 Backup');
     assert.deepEqual(workflow.on.schedule, [{ cron: '17 10 * * 0' }]);
-    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['keep', 'target']);
+    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['keep', 'target', 'fail_test']);
     assert.equal(String(workflow.on.workflow_dispatch.inputs.keep.default), '8');
     const target = workflow.on.workflow_dispatch.inputs.target;
     assert.equal(target.type, 'choice');
     assert.equal(target.default, 'backup');
-    assert.deepEqual(target.options, ['backup', 'notifs-apply']);
+    assert.deepEqual(target.options, ['backup', 'notifs-apply', 'alert-test']);
+    const failTest = workflow.on.workflow_dispatch.inputs.fail_test;
+    assert.equal(failTest.type, 'boolean');
+    assert.equal(failTest.default, false);
     assert.equal(job.if, "github.event_name == 'schedule' || inputs.target == 'backup'");
     assert.deepEqual(workflow.permissions, { contents: 'read' });
     assert.deepEqual(workflow.concurrency, {
@@ -120,13 +127,18 @@ describe('d1-backup.yml shell and hygiene', () => {
     }
   });
 
+  it('keeps Prune old backups as the last step', () => {
+    assert.equal(stepIndex(PRUNE), job.steps.length - 1);
+  });
+
   it('restricts delete-object and step-level if', () => {
     for (const step of runs()) {
       const has = step.run.includes('delete-object');
       assert.equal(has, step.name === PRUNE || step.name === DELETE_FAILED, `delete-object in ${step.name}`);
     }
     for (const step of job.steps) {
-      if (step.name === DELETE_FAILED || step.name === NOTIFY) assert.equal(step.if, 'failure()');
+      if (step.name === DELETE_FAILED) assert.equal(step.if, 'failure()');
+      else if (step.name === FORCED) assert.equal(step.if, FORCED_IF);
       else assert.equal(step.if, undefined, `${step.name} has an if`);
     }
   });
@@ -243,7 +255,7 @@ describe('d1-backup.yml failed-backup cleanup', () => {
 
   it('references only R2 and account secrets', () => {
     const t = text(stepNamed(DELETE_FAILED));
-    for (const bad of ['D1_BACKUP_PASSPHRASE', 'D1_BACKUP_ALERT_WEBHOOK', 'CLOUDFLARE_API_TOKEN']) {
+    for (const bad of ['D1_BACKUP_PASSPHRASE', OLD_WEBHOOK, 'CLOUDFLARE_API_TOKEN']) {
       assert.ok(!t.includes(bad), `references ${bad}`);
     }
   });
@@ -319,7 +331,6 @@ describe('d1-backup.yml passphrase and secrets', () => {
       [VERIFY]: R2,
       [DELETE_FAILED]: R2,
       [PRUNE]: R2,
-      [NOTIFY]: ['D1_BACKUP_ALERT_WEBHOOK'],
     };
     for (const step of job.steps) {
       const used = [
@@ -344,7 +355,7 @@ describe('d1-backup.yml passphrase and secrets', () => {
       if (t.includes('R2_ACCESS_KEY_ID') || t.includes('R2_SECRET_ACCESS_KEY')) {
         assert.ok(R2_STEPS.includes(step.name), `R2 keys in ${step.name}`);
       }
-      if (t.includes('D1_BACKUP_ALERT_WEBHOOK')) assert.equal(step.name, NOTIFY);
+      assert.ok(!t.includes(OLD_WEBHOOK), `${step.name} references the retired webhook secret`);
       if (t.includes('CLOUDFLARE_API_TOKEN')) assert.equal(step.name, EXPORT);
       if (t.includes('CLOUDFLARE_ACCOUNT_ID'))
         assert.ok([EXPORT, ...R2_STEPS].includes(step.name), `account id in ${step.name}`);
@@ -352,27 +363,145 @@ describe('d1-backup.yml passphrase and secrets', () => {
   });
 });
 
-describe('d1-backup.yml notify', () => {
-  it('is last, posts with curl and fails when the webhook is unset', () => {
-    assert.equal(stepIndex(NOTIFY), job.steps.length - 1);
-    const step = stepNamed(NOTIFY);
-    for (const needle of [
-      'curl',
-      '--fail',
-      '--max-time',
-      'GITHUB_RUN_ID',
-      'D1_BACKUP_ALERT_WEBHOOK secret unset',
-    ]) {
-      assert.ok(step.run.includes(needle), needle);
+describe('d1-backup.yml forced failure (fail-test)', () => {
+  it('fails before any secret use, is dispatch-only and touches no backup data', () => {
+    const step = stepNamed(FORCED);
+    assert.equal(stepIndex(FORCED), 1);
+    assert.equal(step.if, FORCED_IF);
+    assert.ok(step.if.includes("github.event_name == 'workflow_dispatch'"));
+    for (const key of ['env', 'with', 'uses']) assert.equal(step[key], undefined, `${key} in ${FORCED}`);
+    assert.ok(!JSON.stringify(step).includes('${{ secrets'));
+    for (const bad of ['aws', 'npx', 'wrangler', 'gpg', 'node']) {
+      assert.ok(!new RegExp(`\\b${bad}\\b`).test(step.run), `${FORCED} run contains ${bad}`);
     }
-    assert.match(step.run, /-z "\$D1_BACKUP_ALERT_WEBHOOK"/);
-    // one message under every field name the common webhook services read: Discord needs
-    // `content`, Slack/Mattermost `text`, generic endpoints `message`; each ignores the rest
-    for (const field of ['content', 'text', 'message']) {
-      assert.ok(step.run.includes(`\\"${field}\\":\\"D1 Backup failed: $RUN_URL\\"`), field);
+    assert.match(step.run, /exit 1\s*$/);
+    assert.equal(step['timeout-minutes'], 1);
+    job.steps.forEach((other, index) => {
+      if (other.env || JSON.stringify(other).includes('secrets.')) {
+        assert.ok(index > stepIndex(FORCED), `${other.name} runs before ${FORCED}`);
+      }
+    });
+  });
+});
+
+describe('d1-backup.yml backup job has no hub access', () => {
+  it('has no permissions override, no id-token and no alert step', () => {
+    assert.equal(job.permissions, undefined);
+    assert.equal(anyKey(job, 'id-token'), false);
+    assert.ok(!job.steps.some((s) => s.name === NOTIFY));
+    assert.ok(!JSON.stringify(workflow).includes(OLD_WEBHOOK));
+  });
+});
+
+describe('d1-backup.yml alert job', () => {
+  const alert = workflow.jobs.alert;
+  const named = (name) => {
+    const step = alert.steps.find((s) => s.name === name);
+    assert.ok(step, `missing alert step ${name}`);
+    return step;
+  };
+
+  it('runs only when backup failed with the exact shape', () => {
+    assert.deepEqual([alert.needs].flat(), ['backup']);
+    assert.equal(alert.if, "always() && needs.backup.result == 'failure'");
+    assert.deepEqual(alert.permissions, { contents: 'read', 'id-token': 'write' });
+    assert.equal(alert.environment, undefined);
+    assert.equal(alert.defaults.run.shell, 'bash');
+    assert.deepEqual(
+      alert.steps.map((s) => s.name),
+      [CHECKOUT, SETUP_NODE, 'Exchange notifs key', NOTIFY],
+    );
+  });
+
+  it('keeps Notify on failure last, if always(), with no continue-on-error anywhere', () => {
+    const notify = alert.steps[alert.steps.length - 1];
+    assert.equal(notify.name, NOTIFY);
+    assert.equal(notify.if, 'always()');
+    assert.equal(anyKey(workflow, 'continue-on-error'), false);
+  });
+
+  it('exchanges without a manifest and passes only the four env keys to the script', () => {
+    const exchange = named('Exchange notifs key');
+    assert.equal(exchange.id, 'notifs');
+    assert.match(exchange.uses, /^4IRL\/4irl-notifs\/\.github\/actions\/notifs-app@[0-9a-f]{40}$/);
+    assert.equal(exchange.with.app_id, 'chores4irlbackup');
+    assert.equal('manifest' in exchange.with, false);
+    assert.equal('apply' in exchange.with, false);
+    const notify = named(NOTIFY);
+    assert.deepEqual(Object.keys(notify.env).sort(), [
+      'NOTIFS_ACCESS_CLIENT_ID',
+      'NOTIFS_ACCESS_CLIENT_SECRET',
+      'NOTIFS_APP_KEY',
+      'NOTIFS_DELIVERY_URL',
+    ]);
+    assert.equal(notify.env.NOTIFS_APP_KEY, '${{ steps.notifs.outputs.key }}');
+    assert.ok(notify.run.includes('node scripts/d1-backup-alert.mjs'));
+    assert.ok(!notify.run.includes('--test'));
+    assert.match(notify.run, /exit "\$rc"\s*$/);
+  });
+
+  it('limits secrets to the two Access secrets, in with or env only', () => {
+    for (const step of alert.steps) {
+      assert.ok(!JSON.stringify(step.run ?? '').includes('${{'), `${step.name} templates into run`);
+      const used = [
+        ...new Set([...JSON.stringify(step).matchAll(/secrets\.(\w+)/g)].map((m) => m[1])),
+      ].sort();
+      const expected =
+        step.name === 'Exchange notifs key' || step.name === NOTIFY
+          ? ['NOTIFS_DELIVERY_ACCESS_CLIENT_ID', 'NOTIFS_DELIVERY_ACCESS_CLIENT_SECRET']
+          : [];
+      assert.deepEqual(used, expected, `secrets in ${step.name}`);
     }
-    assert.deepEqual(Object.keys(step.env), ['D1_BACKUP_ALERT_WEBHOOK']);
-    assert.ok(!/secrets\.(?!D1_BACKUP_ALERT_WEBHOOK)/.test(text(step)));
+  });
+
+  it('pins actions, logs date and duration, and bounds timeouts below the job', () => {
+    let sum = 0;
+    for (const step of alert.steps) {
+      if (step.uses) assert.match(step.uses, /@[0-9a-f]{40}/, `${step.name} is not SHA-pinned`);
+      if (step.run) {
+        assert.match(step.run, /date -u/);
+        assert.match(step.run, /duration=/);
+      }
+      assert.ok(Number.isInteger(step['timeout-minutes']), `${step.name} lacks timeout-minutes`);
+      sum += step['timeout-minutes'];
+    }
+    assert.ok(
+      sum < alert['timeout-minutes'],
+      `step timeouts ${sum} not below job ${alert['timeout-minutes']}`,
+    );
+  });
+});
+
+describe('d1-backup.yml alert-test job', () => {
+  const alertTest = workflow.jobs['alert-test'];
+
+  it('is dispatch-only, main-only, has no needs and runs no backup step', () => {
+    assert.equal(
+      alertTest.if,
+      "github.event_name == 'workflow_dispatch' && inputs.target == 'alert-test' && github.ref == 'refs/heads/main'",
+    );
+    assert.deepEqual(alertTest.permissions, { contents: 'read', 'id-token': 'write' });
+    assert.equal(alertTest.needs, undefined);
+    assert.equal(alertTest.environment, undefined);
+    for (const step of alertTest.steps) {
+      assert.ok(!ALL_NAMES.includes(step.name) || [CHECKOUT, SETUP_NODE].includes(step.name), step.name);
+    }
+    const last = alertTest.steps[alertTest.steps.length - 1];
+    assert.match(
+      last.run.split('\n').find((l) => l.includes('d1-backup-alert.mjs')),
+      /--test/,
+    );
+    assert.equal('manifest' in alertTest.steps.find((s) => s.id === 'notifs').with, false);
+  });
+
+  it('bounds step timeouts below the job timeout', () => {
+    let sum = 0;
+    for (const step of alertTest.steps) {
+      assert.ok(Number.isInteger(step['timeout-minutes']), `${step.name} lacks timeout-minutes`);
+      sum += step['timeout-minutes'];
+      if (step.run) assert.match(step.run, /date -u[\s\S]*duration=/);
+    }
+    assert.ok(sum < alertTest['timeout-minutes']);
   });
 });
 
@@ -380,8 +509,13 @@ describe('d1-backup.yml notifs-apply', () => {
   const apply = workflow.jobs['notifs-apply'];
   const applyStep = () => apply.steps.find((s) => String(s.uses ?? '').includes('4irl-notifs'));
 
-  it('is dispatch-only, main-only and the only job with id-token', () => {
-    assert.deepEqual(Object.keys(workflow.jobs).sort(), ['backup', 'notifs-apply']);
+  it('is dispatch-only and main-only; id-token holders are exactly the hub jobs', () => {
+    assert.deepEqual(Object.keys(workflow.jobs).sort(), ['alert', 'alert-test', 'backup', 'notifs-apply']);
+    const holders = Object.entries(workflow.jobs)
+      .filter(([, j]) => anyKey(j, 'id-token'))
+      .map(([name]) => name)
+      .sort();
+    assert.deepEqual(holders, ['alert', 'alert-test', 'notifs-apply']);
     assert.equal(
       apply.if,
       "github.event_name == 'workflow_dispatch' && inputs.target == 'notifs-apply' && github.ref == 'refs/heads/main'",

@@ -308,15 +308,21 @@ plaintext copy of production data: delete it by hand.
 
 **Failure handling.**
 
-- The `Delete failed backup object` step (`if: failure()`, one of the workflow's two documented exceptions
-  to its no-step-`if` rule; R2 credentials only) deletes only the
+- The `Delete failed backup object` step (`if: failure()`, one of the `backup` job's two documented
+  step-level `if`s, the other being `Forced failure (fail-test)`; R2 credentials only) deletes only the
   just-uploaded key when verify or the smoke check fails, so the newest object in R2 is always a verified
   one. If that delete itself fails (the alert still fires), an unverified orphan can remain and counts toward
   retention until prune evicts it: check the newest object after any alert.
-- The final `Notify on failure` step (`if: failure()`, the other documented exception) posts a short message with the run URL to
-  `D1_BACKUP_ALERT_WEBHOOK`, which must be a self-authenticating URL (no extra auth headers are sent). The JSON
-  body carries the message under `content` (Discord), `text` (Slack, Mattermost) and `message` (generic
-  endpoints); each service ignores the fields it does not read.
+- A separate `alert` job (`needs: backup`, runs only when `backup` failed) exchanges a short-lived key for
+  the hub app `chores4irlbackup` and runs `scripts/d1-backup-alert.mjs`, which sends the alert to the
+  operator-filled `chores4irlbackup_ops` destination. The `backup` job holds no OIDC token; `id-token: write`
+  belongs only to `notifs-apply`, `alert` and `alert-test`. The `backup` job stays red even if the hub
+  send fails (the `alert` job goes red too). The exchange never applies the manifest. A dispatch with
+  `fail_test: true` makes the `backup` job fail on its second step, before any secret or backup data is
+  touched, to prove this path; `target: alert-test` sends a test alert without a backup. Accepted
+  behaviours: a cancelled backup sends no alert, and a manual dispatch from a non-`main` ref ends red with
+  `missing NOTIFS_APP_KEY` in the `alert` job's log and no hub alert (the exchange is refused for any ref
+  but `refs/heads/main`), so alert testing is `main`-only.
   GitHub also emails the last committer on failure. Every step has its own `timeout-minutes`, so a hung step
   fails and alerts. NOT alerted: a job-level timeout, an operator cancel, and a schedule GitHub
   auto-disables after repo inactivity (it never runs). Check the Actions tab and the newest object's age
@@ -326,13 +332,17 @@ plaintext copy of production data: delete it by hand.
 
 **One-time setup (operator, before the first Sunday after merge).** The workflow is live on its schedule
 from merge, so complete all of this before the first Sunday after merge; a run before then fails at
-encrypt/upload and the notify step fails with `D1_BACKUP_ALERT_WEBHOOK secret unset` instead of alerting.
+encrypt/upload and the `alert` job cannot deliver until the hub destination is filled (item 3).
 
 1. Create the private R2 bucket `chores4irl-d1-backups` (no public access).
 2. Create an R2 API token scoped to that bucket only (Object Read & Write). It is separate from
    `CLOUDFLARE_API_TOKEN`; do not add R2 scope to the deploy token.
-3. Add repo secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `D1_BACKUP_PASSPHRASE` and
-   `D1_BACKUP_ALERT_WEBHOOK`.
+3. Add repo secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `D1_BACKUP_PASSPHRASE`.
+   For the failure alert: dispatch `target: notifs-apply` from `main`, approve the `chores4irlbackup`
+   binding in the 4irl-notifs admin UI, dispatch it again to apply the manifest, then paste the webhook URL
+   into the `chores4irlbackup_ops` destination in the admin UI. Prove it with `target: alert-test` (sends a
+   test alert) and with `fail_test: true` (the real failure path). The old `D1_BACKUP_ALERT_WEBHOOK`
+   secret is retired.
 4. Confirm `CLOUDFLARE_API_TOKEN` has D1 edit scope and `CLOUDFLARE_ACCOUNT_ID` is set (both already
    exist for the deploy).
 5. Run the workflow once via `workflow_dispatch`, confirm the object appears in R2 (a 403 means recheck the
@@ -495,8 +505,8 @@ locally). The manifest is applied by the dispatch-only `notifs-apply` job of `d1
 runs in its own concurrency group so it cannot displace a pending backup). One-time sequence: run
 that dispatch (it files a pending binding request), approve the binding in the 4irl-notifs admin UI, run
 it again to apply the manifest, then paste the webhook URL into `chores4irlbackup_ops` in the admin UI.
-Until the alert is swapped to the hub (a later PR), `Notify on failure` still posts to
-`D1_BACKUP_ALERT_WEBHOOK`.
+The failure alert now sends through the hub (see "Failure handling" above); the
+`D1_BACKUP_ALERT_WEBHOOK` repo secret is retired.
 
 Migration `0014_clear_stale_user_notifications.sql` cleared the dead `user_notifications` rows left by
 the 2026-11-05 hub wipe.
@@ -623,7 +633,9 @@ lint + test-frontend ──→ deploy-preview  (PR only, not dependabot[bot]: pa
 - The separate scheduled workflow `.github/workflows/d1-backup.yml` (weekly encrypted export to R2, see
   [Weekly backup export](#weekly-backup-export-secondary-copy)) adds the secrets `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY` (a bucket-scoped R2 token, separate from the deploy token), `D1_BACKUP_PASSPHRASE`
-  and `D1_BACKUP_ALERT_WEBHOOK`. `ci.yml` is unchanged.
+  (the failure alert goes through the notification hub with the existing `NOTIFS_DELIVERY_ACCESS_CLIENT_ID`
+  and `NOTIFS_DELIVERY_ACCESS_CLIENT_SECRET` secrets; the old `D1_BACKUP_ALERT_WEBHOOK` secret is retired
+  and can be deleted). `ci.yml` is unchanged.
 
 ## Testing
 
