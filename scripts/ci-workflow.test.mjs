@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -192,5 +193,38 @@ describe('ci.yml deploy-backend migrations', () => {
       norm(workflow.concurrency['cancel-in-progress']),
       norm("${{ github.event_name == 'pull_request' }}"),
     );
+  });
+});
+
+describe('Makefile lint-manifest guard', () => {
+  const runLintManifest = (notifsSrc) => {
+    const result = spawnSync('make', ['--no-print-directory', 'lint-manifest', `NOTIFS_SRC=${notifsSrc}`], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: { ...process.env, MAKEFLAGS: '', MAKELEVEL: '' },
+    });
+    return { status: result.status, output: `${result.stdout}${result.stderr}` };
+  };
+
+  it('exits 2 with a usage message when NOTIFS_SRC is unset', () => {
+    const result = runLintManifest('');
+    assert.equal(result.status, 2);
+    assert.ok(result.output.includes('usage: make lint-manifest NOTIFS_SRC='), result.output);
+  });
+
+  it('exits 2 with a usage message when NOTIFS_SRC is not a directory', () => {
+    const result = runLintManifest('/nonexistent-notifs-src');
+    assert.equal(result.status, 2);
+    assert.ok(result.output.includes('usage: make lint-manifest NOTIFS_SRC='), result.output);
+    assert.ok(result.output.includes('/nonexistent-notifs-src'), result.output);
+  });
+
+  it('lists lint-actions as a prerequisite of the lint target', () => {
+    const makefile = fs.readFileSync(path.join(REPO_ROOT, 'Makefile'), 'utf8');
+    const lintLine = makefile.split('\n').find((line) => line.startsWith('lint:'));
+    assert.ok(lintLine !== undefined, 'Makefile has no lint target');
+    const prerequisites = lintLine.slice('lint:'.length).split('##')[0].trim().split(/\s+/);
+    assert.ok(prerequisites.includes('lint-actions'), lintLine);
   });
 });
