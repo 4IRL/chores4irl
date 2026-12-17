@@ -36,8 +36,16 @@ jobs:
           node-version: '24'
           cache: npm
 
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26.0'
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Lint workflows
+        run: make lint-actions
 
       - name: Lint
         run: npm run lint
@@ -47,6 +55,17 @@ jobs:
 
       - name: Scripts tests
         run: npm run test:scripts
+
+      - name: Check out 4irl-notifs tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 4IRL/4irl-notifs
+          ref: 69e5fd608e9377682007b9cdebe5e479a91bbca1
+          path: notifs-src
+          persist-credentials: false
+
+      - name: Lint notifs manifest
+        run: node notifs-src/scripts/onboard.mjs lint --manifest "$GITHUB_WORKSPACE/.notifs/manifest.json" --target app
 
   test-backend:
     name: Backend tests
@@ -174,7 +193,7 @@ jobs:
       # ARCHITECTURE.md (CI/CD pipeline: manual migrate + wrangler deploy).
       - name: Exchange notifs app key
         id: notifs
-        uses: 4IRL/4irl-notifs/.github/actions/notifs-app@01b21f2f1d6c2749885242569d5adcaf9295106e # 4irl-notifs main @ 01b21f2
+        uses: 4IRL/4irl-notifs/.github/actions/notifs-app@69e5fd608e9377682007b9cdebe5e479a91bbca1 # 4irl-notifs main @ 69e5fd6
         with:
           app_id: chores4irl
           delivery_url: https://notifs-delivery.4irl.app

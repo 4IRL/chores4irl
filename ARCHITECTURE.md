@@ -276,7 +276,8 @@ Caveats:
 
 Time Travel stays the primary rollback. `.github/workflows/d1-backup.yml` ("D1 Backup") adds an
 independent second copy: every Sunday 10:17 UTC (and on `workflow_dispatch`, with an optional `keep`
-input, default `8`) it runs `wrangler d1 export --remote`, checks the dump, encrypts it with
+input, default `8`, and a `target` choice input, default `backup`; `notifs-apply` runs only the hub
+manifest job described under [Notifications](#notifications) instead of the backup) it runs `wrangler d1 export --remote`, checks the dump, encrypts it with
 `gpg` (symmetric AES256, passphrase from the `D1_BACKUP_PASSPHRASE` secret) and uploads it to the private
 R2 bucket `chores4irl-d1-backups` as `d1/chores4irl-<YYYYMMDDTHHMMSSZ>.sql.gpg`. It verifies the upload
 (size and, for single-part uploads, md5 ETag), smoke-restores the dump into a throwaway local D1, then
@@ -482,6 +483,21 @@ Worker fails closed (`missing_app_key`, no outbound call). At most 20 requests m
 pending request expires after 7 days without a refresh (the next push to main files it again), and each
 green run issues a new key that supersedes the previous one (the old key works for 24 hours).
 
+**Second app identity, `chores4irlbackup`:** the hub keeps one binding per app id, and every exchange
+supersedes the app's previous key, so the weekly backup cannot reuse `chores4irl` (bound to `ci.yml`;
+reuse would kill the Worker's `NOTIFS_APP_KEY` a day after each run). The backup alert therefore has its
+own app id, bound to the repository, `.github/workflows/d1-backup.yml`, `refs/heads/main` and no
+environment. Its manifest is `.notifs/manifest.json`: one runtime-form (no URL) `health` destination,
+`chores4irlbackup_ops`, and a `backup` route to it. The `lint` job in `ci.yml` lints the manifest
+offline with the pinned 4irl-notifs tooling (`make lint-manifest NOTIFS_SRC=<checkout at the pin>`
+locally). The manifest is applied by the dispatch-only `notifs-apply` job of `d1-backup.yml`
+(`target: notifs-apply`, from `main` only; the only job in that workflow with `id-token: write`, and it
+runs in its own concurrency group so it cannot displace a pending backup). One-time sequence: run
+that dispatch (it files a pending binding request), approve the binding in the 4irl-notifs admin UI, run
+it again to apply the manifest, then paste the webhook URL into `chores4irlbackup_ops` in the admin UI.
+Until the alert is swapped to the hub (a later PR), `Notify on failure` still posts to
+`D1_BACKUP_ALERT_WEBHOOK`.
+
 Migration `0014_clear_stale_user_notifications.sql` cleared the dead `user_notifications` rows left by
 the 2026-11-05 hub wipe.
 
@@ -550,7 +566,7 @@ through `mockFetch` instead.
 to `main`.
 
 ```
-lint (eslint + prettier --check)
+lint (actionlint via `make lint-actions` + eslint + prettier --check)
   ├─→ test-backend (vitest, real Miniflare D1)
   └─→ test-frontend (vitest, jsdom)
         └─→ test-e2e (playwright, needs both test jobs; 20 min job timeout)
@@ -569,7 +585,11 @@ lint + test-frontend ──→ deploy-preview  (PR only, not dependabot[bot]: pa
   deploy would only fail. Nothing `needs:` this job, so the skip cascades nowhere.
 - All jobs pin third-party Actions to a commit SHA (not a tag) — check `.github/dependabot.yml` for how
   those get bumped. The `notifs-app` pin follows a 4irl-notifs commit with no release tag, so Dependabot
-  cannot bump it and it is updated by hand when the action changes.
+  cannot bump it and it is updated by hand when the action changes. The pin is `69e5fd608e9377682007b9cdebe5e479a91bbca1`
+  (4irl-notifs main @ 69e5fd6, the runtime-form tooling); a `ci-workflow.test.mjs` test keeps every
+  `4IRL/4irl-notifs` ref in `ci.yml` and `d1-backup.yml` on one identical sha. The `lint` job sets up Go and runs
+  `make lint-actions` (actionlint v1.7.12; `make lint` includes it). `make lint-manifest NOTIFS_SRC=<checkout at the pin>`
+  lints `.notifs/manifest.json` and refuses a checkout whose HEAD differs from the pin.
 - `deploy-backend` starts with an `Exchange notifs app key` step (`id: notifs`, right after
   `Install dependencies`, before the D1 steps). It uses the pinned `4IRL/4irl-notifs` `notifs-app`
   composite action to trade a GitHub OIDC token for the app's `dak_` delivery key. `deploy-backend` is the
