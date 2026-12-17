@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { render, screen, waitFor, cleanup, within, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ChoresView from './ChoresView';
+import { clickRowAction } from '../../test/rowActions';
 import { createOutbox as createOutboxBase } from '../../outbox/outbox';
 import { writeChoresCache, readChoresCache, clearChoresCache } from '../../cache/choresCache';
 import { getDeviceTimezone } from '@utils/deviceTimezone';
@@ -255,7 +256,7 @@ describe('ChoresView', () => {
     await user.click(screen.getByRole('button', { name: /cancel/i }));
 
     // Vacuum completed 2026-06-01T00:00Z = 2026-06-01 14:00 in Kiritimati.
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     expect(await screen.findByLabelText('Name')).toHaveValue('Vacuum');
     expect(screen.getByLabelText('Last Completed')).toHaveValue('2026-06-01');
   });
@@ -297,7 +298,7 @@ describe('ChoresView', () => {
     );
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     const nameInput = await screen.findByLabelText('Name');
     expect(nameInput).toHaveValue('Vacuum');
     await user.clear(nameInput);
@@ -339,7 +340,7 @@ describe('ChoresView', () => {
     );
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     await waitFor(() => expect(screen.getByText('This chore was changed elsewhere.')).toBeInTheDocument());
@@ -399,7 +400,7 @@ describe('ChoresView', () => {
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
     const vacuumRow = screen.getByText('Vacuum').closest('[data-testid="chore-row"]') as HTMLElement;
-    await user.click(within(vacuumRow).getByLabelText('Delete chore'));
+    await clickRowAction(user, vacuumRow, 'Delete chore');
 
     await waitFor(() => expect(screen.queryByText('Vacuum')).not.toBeInTheDocument());
   });
@@ -472,7 +473,7 @@ describe('ChoresView', () => {
     await waitFor(() => expect(testOutbox.getEntries()).toHaveLength(0));
 
     const vacuumRowAfterSync = screen.getByText('Vacuum').closest('[data-testid="chore-row"]') as HTMLElement;
-    await user.click(within(vacuumRowAfterSync).getByLabelText('Edit chore'));
+    await clickRowAction(user, vacuumRowAfterSync, 'Edit chore');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     await waitFor(() => expect(putBody).toMatchObject({ version: 2 }));
@@ -710,7 +711,7 @@ describe('ChoresView', () => {
     // Simulate Safari ITP evicting the IndexedDB chores cache between load and discard.
     await clearChoresCache();
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(screen.getByText('This chore was changed elsewhere.')).toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'Discard my changes' }));
@@ -1274,7 +1275,7 @@ describe('ChoresView feedback toast', () => {
     renderView();
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Delete chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Delete chore');
 
     expect(await screen.findByText("Couldn't delete the chore. Please try again.")).toBeInTheDocument();
     expect(screen.getByText('Vacuum')).toBeInTheDocument();
@@ -1288,7 +1289,7 @@ describe('ChoresView feedback toast', () => {
     renderView();
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     const name = screen.getByLabelText('Name');
     await user.clear(name);
     await user.type(name, 'Mop');
@@ -1360,7 +1361,7 @@ describe('ChoresView feedback toast', () => {
     renderView();
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Delete chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Delete chore');
 
     const toast = await screen.findByTestId('feedback-toast');
     expect(toast).toHaveAttribute('data-tone', 'success');
@@ -1390,7 +1391,7 @@ describe('ChoresView feedback toast', () => {
     renderView();
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     expect(await screen.findByText('That chore no longer exists.')).toBeInTheDocument();
@@ -1454,9 +1455,9 @@ describe('ChoresView feedback toast', () => {
       if (type === 'complete') {
         await user.click(barFor('Vacuum'));
       } else if (type === 'delete') {
-        await user.click(within(rowFor('Vacuum')).getByLabelText('Delete chore'));
+        await clickRowAction(user, rowFor('Vacuum'), 'Delete chore');
       } else if (type === 'edit') {
-        await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+        await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
         await user.click(screen.getByRole('button', { name: 'Save Changes' }));
       } else {
         await user.click(screen.getByRole('button', { name: '+ Add Chore' }));
@@ -1536,7 +1537,7 @@ describe('ChoresView feedback toast', () => {
     renderView();
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     const name = screen.getByLabelText('Name');
     await user.clear(name);
     await user.type(name, 'Mop');
@@ -1581,7 +1582,7 @@ describe('ChoresView feedback toast', () => {
     renderView();
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     expect(await screen.findByText('This chore was changed elsewhere.')).toBeInTheDocument();
@@ -2062,7 +2063,7 @@ describe('ChoresView offline flush results', () => {
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Windows')).toBeInTheDocument());
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await user.click(await screen.findByRole('button', { name: 'Discard my changes' }));
 
@@ -2085,7 +2086,7 @@ describe('ChoresView offline flush results', () => {
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
     // Conflict dialog open for chore 1.
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     expect(await screen.findByText('This chore was changed elsewhere.')).toBeInTheDocument();
     act(() => {
@@ -2104,7 +2105,7 @@ describe('ChoresView offline flush results', () => {
     stubListFetch((n) => (n === 1 ? okList() : jsonResponse({ success: true, data: listed })));
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeInTheDocument();
 
     act(() => {
@@ -2359,7 +2360,7 @@ describe('ChoresView stable row order', () => {
     );
     render(viewElement());
     await waitFor(() => expect(names()).toEqual(BEFORE));
-    await user.click(within(rowFor('Beta')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Beta'), 'Edit chore');
     expect(await screen.findByLabelText('Name')).toHaveValue('Beta');
 
     await act(async () => {
@@ -2402,7 +2403,7 @@ describe('ChoresView stable row order', () => {
     const { rerender } = render(viewElement());
     await waitFor(() => expect(names()).toEqual(BEFORE));
 
-    await user.click(within(rowFor('Beta')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Beta'), 'Edit chore');
     await user.selectOptions(await screen.findByLabelText('Room'), 'Kitchen');
     const frequency = screen.getByLabelText('Frequency (days)');
     await user.clear(frequency);
@@ -2433,7 +2434,7 @@ describe('ChoresView stable row order', () => {
     render(viewElement());
     await waitFor(() => expect(names()).toEqual(BEFORE));
 
-    await user.click(within(rowFor('Gamma')).getByLabelText('Delete chore'));
+    await clickRowAction(user, rowFor('Gamma'), 'Delete chore');
 
     await waitFor(() => expect(screen.queryByText('Gamma')).not.toBeInTheDocument());
     expect(names()).toEqual(['Alpha', 'Beta']);
@@ -2553,7 +2554,7 @@ describe('ChoresView undo of complete and edit', () => {
     renderView();
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     await user.clear(screen.getByLabelText('Name'));
     await user.type(screen.getByLabelText('Name'), 'Hoover');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
@@ -2603,7 +2604,7 @@ describe('ChoresView undo of complete and edit', () => {
     );
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     await user.clear(screen.getByLabelText('Name'));
     await user.type(screen.getByLabelText('Name'), 'Hoover');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
@@ -3023,7 +3024,7 @@ describe('ChoresView undo of complete and edit', () => {
       [
         'edit',
         async (user: ReturnType<typeof userEvent.setup>) =>
-          user.click(within(rowFor('Dishes')).getByLabelText('Edit chore')),
+          clickRowAction(user, rowFor('Dishes'), 'Edit chore'),
       ],
       [
         'add',
@@ -3056,7 +3057,7 @@ describe('ChoresView undo of complete and edit', () => {
       undoStub();
       renderView();
       await completeVacuum(user);
-      await user.click(within(rowFor('Dishes')).getByLabelText('Edit chore'));
+      await clickRowAction(user, rowFor('Dishes'), 'Edit chore');
       await act(async () => {
         await vi.advanceTimersByTimeAsync(8100);
       });
@@ -3096,7 +3097,7 @@ describe('ChoresView undo of complete and edit', () => {
       renderView();
       await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
-      await user.click(within(rowFor('Vacuum')).getByLabelText('Delete chore'));
+      await clickRowAction(user, rowFor('Vacuum'), 'Delete chore');
 
       await waitFor(() => expect(toastText()).toContain('Chore deleted'));
       expect(undoButton()).not.toBeInTheDocument();
@@ -3114,13 +3115,13 @@ describe('ChoresView undo of complete and edit', () => {
       });
       renderView();
       await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
-      await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+      await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
       await user.clear(screen.getByLabelText('Name'));
       await user.type(screen.getByLabelText('Name'), 'Hoover');
       await user.click(screen.getByRole('button', { name: 'Save Changes' }));
       await screen.findByTestId('feedback-toast-undo');
 
-      await user.click(within(rowFor('Hoover')).getByLabelText('Edit chore'));
+      await clickRowAction(user, rowFor('Hoover'), 'Edit chore');
       await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
       expect(undoButton()).not.toBeInTheDocument();
@@ -3152,7 +3153,7 @@ function vacuumBeforeDishes() {
 
 async function deleteChore(user: ReturnType<typeof userEvent.setup>, name: string) {
   await waitFor(() => expect(screen.getByText(name)).toBeInTheDocument());
-  await user.click(within(rowFor(name)).getByLabelText('Delete chore'));
+  await clickRowAction(user, rowFor(name), 'Delete chore');
   return screen.findByTestId('feedback-toast-undo');
 }
 
@@ -3185,7 +3186,7 @@ describe('ChoresView undo of delete', () => {
     expect(screen.getByTestId('feedback-toast')).toHaveAttribute('data-tone', 'neutral');
 
     // The row ends at the restore response's version, not the placeholder: a later edit sends it.
-    await user.click(within(rowFor('Dishes')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Dishes'), 'Edit chore');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(callsTo('PUT', '/api/chores/2')).toHaveLength(1));
     expect(bodyOf(callsTo('PUT', '/api/chores/2')[0]).version).toBe(7);
@@ -3264,7 +3265,7 @@ describe('ChoresView undo of delete', () => {
     await deleteVacuum(user);
     await user.click(screen.getByTestId('feedback-toast-undo'));
 
-    await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     await waitFor(() => expect(callsTo('PUT', '/api/chores/1')).toHaveLength(1));
@@ -3310,7 +3311,7 @@ type RedoUser = ReturnType<typeof userEvent.setup>;
 
 async function editVacuumToHoover(user: RedoUser) {
   await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
-  await user.click(within(rowFor('Vacuum')).getByLabelText('Edit chore'));
+  await clickRowAction(user, rowFor('Vacuum'), 'Edit chore');
   await user.clear(screen.getByLabelText('Name'));
   await user.type(screen.getByLabelText('Name'), 'Hoover');
   await user.click(screen.getByRole('button', { name: 'Save Changes' }));
@@ -3551,7 +3552,7 @@ describe('ChoresView redo of complete, edit and delete', () => {
 
     await user.click(await completeVacuum(user));
     await user.click(await screen.findByTestId('feedback-toast-redo'));
-    await user.click(within(rowFor('Dishes')).getByLabelText('Delete chore'));
+    await clickRowAction(user, rowFor('Dishes'), 'Delete chore');
     await waitFor(() => expect(screen.getByTestId('feedback-toast')).toHaveAttribute('data-tone', 'error'));
     const errorText = toastText();
     resolveRedo(await okRow({ ...VACUUM_COMPLETED, version: 4 }));
@@ -3742,6 +3743,20 @@ describe('ChoresView undo/redo keyboard shortcut', () => {
     expect(redoButton()).not.toBeInTheDocument();
   });
 
+  it("undoes with Ctrl+Z while focus is on a row's actions menu button", async () => {
+    const user = setupUndo();
+    putUndoStub();
+    renderView();
+    await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
+    await user.click(within(rowFor('Vacuum')).getByRole('button', { name: 'Complete chore' }));
+    await screen.findByTestId('feedback-toast-undo');
+    const trigger = within(rowFor('Vacuum')).getByRole('button', { name: 'Chore actions' });
+    trigger.focus();
+    expect(press({ key: 'z', ctrlKey: true }, trigger)).toBe(false);
+    await waitFor(() => expect(toastText()).toContain('Undone'));
+    expect(putCalls()).toHaveLength(1);
+  });
+
   it('matches Ctrl+Z when Caps Lock makes event.key uppercase', async () => {
     await armed();
     expect(press({ key: 'Z', ctrlKey: true })).toBe(false);
@@ -3810,7 +3825,7 @@ describe('ChoresView undo/redo keyboard shortcut', () => {
     await user.click(screen.getByRole('button', { name: '+ Add Chore' }));
     expect(screen.getByRole('dialog', { name: 'Add chore form' })).toHaveAttribute('aria-modal', 'true');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    await user.click(within(rowFor('Dishes')).getByLabelText('Edit chore'));
+    await clickRowAction(user, rowFor('Dishes'), 'Edit chore');
     expect(screen.getByRole('dialog', { name: 'Edit chore form' })).toHaveAttribute('aria-modal', 'true');
   });
 
@@ -3820,7 +3835,7 @@ describe('ChoresView undo/redo keyboard shortcut', () => {
   ])('is ignored with focus on non-text elements in the %s modal', async (which, label) => {
     const user = await armed();
     if (which === 'add') await user.click(screen.getByRole('button', { name: '+ Add Chore' }));
-    else await user.click(within(rowFor('Dishes')).getByLabelText('Edit chore'));
+    else await clickRowAction(user, rowFor('Dishes'), 'Edit chore');
     const backdrop = screen.getByRole('dialog', { name: label });
     const cancel = within(backdrop).getByRole('button', { name: 'Cancel' });
     const save = within(backdrop)

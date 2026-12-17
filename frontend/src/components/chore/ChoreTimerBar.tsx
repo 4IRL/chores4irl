@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSwipeable } from 'react-swipeable';
 import type { SwipeEventData } from 'react-swipeable';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Check, Pencil, Trash2 } from 'lucide-react';
 import type { Chore, SwipeStyle } from '@customTypes/SharedTypes';
 import { computeBar } from '@utils/choreBarMath';
 import { daysSinceInZone } from '@utils/choreSort';
@@ -9,6 +9,7 @@ import { SWIPE_TRIGGER_DISTANCE, androidSwipeThreshold } from '@utils/swipeThres
 import { useIsTouchDevice } from '../../hooks/useIsTouchDevice';
 import ConfirmDialog from '../common/ConfirmDialog';
 import ProgressBar from './ProgressBar';
+import RowActionsMenu from './RowActionsMenu';
 import ChoreInfo from './ChoreInfo';
 import CompletionInfo from './CompletionInfo';
 
@@ -51,8 +52,9 @@ export default function ChoreTimerBar({
   const { isOverdue, barWidth, barColor } = computeBar(daysSince, chore.frequency);
   const openOffset = onEdit ? OPEN_OFFSET_BOTH : OPEN_OFFSET_DELETE_ONLY;
   // Swipe-to-reveal is a touch affordance — a mouse-driven drag doesn't read
-  // as discoverable on desktop, so non-touch pointers get edit/delete as
-  // small always-visible buttons instead (see the branch in the JSX below).
+  // as discoverable on desktop, so non-touch pointers get a Complete button
+  // plus a "Chore actions" menu holding Edit and Delete instead (see the
+  // branch in the JSX below).
   const isTouch = useIsTouchDevice();
 
   // Swiping no longer performs delete/edit directly — a single left-swipe
@@ -333,8 +335,8 @@ export default function ChoreTimerBar({
           holds the row open — swiping alone never performs the action.
           Touch-only: on a mouse-primary pointer there's no discoverable way
           to trigger a drag gesture, so this layer (and the swipe handlers
-          below) are skipped entirely in favor of the always-visible buttons
-          rendered beside the bar further down. */}
+          below) are skipped entirely in favor of the Complete button and
+          actions menu rendered beside the bar further down. */}
         {isTouch && swipeStyle === 'android' && (
           <div className="absolute inset-0 rounded-full overflow-hidden" data-testid="android-swipe-zones">
             <div
@@ -417,8 +419,8 @@ export default function ChoreTimerBar({
 
           {/* Swipe is the primary delete/edit affordance on touch; these
             sr-only buttons are the keyboard/AT fallback. On non-touch,
-            edit/delete are real always-visible buttons rendered beside the
-            bar (below) instead — a hidden fallback here would be redundant. */}
+            edit/delete live in the actions menu rendered beside the bar
+            (below) instead — a hidden fallback here would be redundant. */}
           {isTouch && (
             <>
               {onEdit && (
@@ -450,35 +452,26 @@ export default function ChoreTimerBar({
         </div>
 
         {!isTouch && (
-          <div
-            className={`flex items-center gap-1.5 shrink-0 ${isSimulating ? 'opacity-60 pointer-events-none' : ''}`}
-          >
-            {onEdit && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onEdit(chore.id);
-                }}
-                aria-label="Edit chore"
-                title="Edit chore"
-                className="h-8 w-8 rounded-full flex items-center justify-center bg-indigo-600 hover:bg-indigo-500 text-white"
-              >
-                <Pencil size={15} />
-              </button>
-            )}
+          <div className={`flex items-center gap-1.5 shrink-0 ${isSimulating ? 'opacity-60' : ''}`}>
             <button
               type="button"
+              aria-label="Complete chore"
+              title="Complete chore"
+              disabled={isSimulating}
               onClick={(e) => {
                 e.stopPropagation();
-                onDelete(chore.id);
+                if (isSimulating) return;
+                onComplete(chore.id, new Date());
               }}
-              aria-label="Delete chore"
-              title="Delete chore"
-              className="h-8 w-8 rounded-full flex items-center justify-center bg-red-600 hover:bg-red-500 text-white"
+              className="h-8 w-8 rounded-full flex items-center justify-center bg-emerald-600 enabled:hover:bg-emerald-500 disabled:cursor-not-allowed text-white"
             >
-              <Trash2 size={15} />
+              <Check size={15} />
             </button>
+            <RowActionsMenu
+              onEdit={onEdit ? () => onEdit(chore.id) : undefined}
+              onDelete={() => onDelete(chore.id)}
+              disabled={isSimulating}
+            />
           </div>
         )}
       </div>
