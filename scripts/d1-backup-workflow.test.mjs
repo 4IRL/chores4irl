@@ -411,6 +411,23 @@ describe('d1-backup.yml notifs-apply', () => {
     });
   });
 
+  it('bounds every step with an integer timeout below the job timeout', () => {
+    assert.deepEqual(
+      apply.steps.map((step) => step['timeout-minutes']),
+      [1, 3],
+    );
+    let stepTimeoutSum = 0;
+    for (const step of apply.steps) {
+      assert.ok(Number.isInteger(step['timeout-minutes']), `${step.name} lacks timeout-minutes`);
+      stepTimeoutSum += step['timeout-minutes'];
+    }
+    assert.ok(Number.isInteger(apply['timeout-minutes']), 'notifs-apply job lacks timeout-minutes');
+    assert.ok(
+      stepTimeoutSum < apply['timeout-minutes'],
+      `step timeouts ${stepTimeoutSum} not below job ${apply['timeout-minutes']}`,
+    );
+  });
+
   it('references secrets only in with: or env:', () => {
     for (const step of apply.steps) {
       assert.ok(!JSON.stringify(step.run ?? '').includes('secrets.'), `${step.name} run uses secrets`);
