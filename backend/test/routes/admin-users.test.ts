@@ -5,6 +5,7 @@ import { signTestJwt } from '../helpers/sign-test-jwt.js';
 import { stubAccessJwks, testEnv, TEST_ACCESS_AUD, TEST_JWKS_URL } from '../helpers/access-test-env.js';
 import { seedHouseholdMember, seedAdditionalMembership } from '../helpers/seed.js';
 import { cleanupProtectedOwnerRow } from '../helpers/protected-owner.js';
+import { setHouseholdOptIn } from '../../src/notifications.js';
 import primaryJwks from '../fixtures/test-jwks.json' with { type: 'json' };
 
 const ACCESS_ALLOWLIST_ENV = {
@@ -42,6 +43,7 @@ async function authHeader(email: string) {
 
 beforeEach(async () => {
   stubAccessJwks();
+  await env.DB.exec('DELETE FROM user_household_notifications');
   await env.DB.exec('DELETE FROM chores');
   await env.DB.exec('DELETE FROM join_requests');
   await env.DB.exec('DELETE FROM user_notifications');
@@ -204,6 +206,11 @@ describe('DELETE /api/admin/users/:id', () => {
     await seedHouseholdMember({ id: 1, householdId: 1, email: 'admin@example.com', isAdmin: true });
     await seedHouseholdMember({ id: 2, householdId: 1, email: 'member@example.com' });
     await seedAdditionalMembership(2, 2);
+    // Seed per-household opt-in rows (written only for a member, so after the
+    // memberships above) so the cascade is exercised against
+    // user_household_notifications too.
+    await setHouseholdOptIn(env.DB, 2, 1, true);
+    await setHouseholdOptIn(env.DB, 2, 2, true);
     // Seed a notifications row so the delete's hand-rolled cascade (there is no
     // DB-level ON DELETE) is exercised against user_notifications too.
     await env.DB.prepare(
@@ -225,6 +232,10 @@ describe('DELETE /api/admin/users/:id', () => {
     expect(memberships.results).toHaveLength(0);
     const notifications = await env.DB.prepare('SELECT id FROM user_notifications WHERE user_id = 2').all();
     expect(notifications.results).toHaveLength(0);
+    const optIns = await env.DB.prepare(
+      'SELECT id FROM user_household_notifications WHERE user_id = 2',
+    ).all();
+    expect(optIns.results).toHaveLength(0);
   });
 
   it('clears invited_by on rows the deleted user invited, instead of blocking the delete', async () => {

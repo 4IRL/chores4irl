@@ -4,6 +4,7 @@ import app from '../../src/app.js';
 import { signTestJwt } from '../helpers/sign-test-jwt.js';
 import { stubAccessJwks, testEnv, TEST_ACCESS_AUD, TEST_JWKS_URL } from '../helpers/access-test-env.js';
 import { seedHouseholdMember } from '../helpers/seed.js';
+import { setHouseholdOptIn } from '../../src/notifications.js';
 import primaryJwks from '../fixtures/test-jwks.json' with { type: 'json' };
 
 const ACCESS_ALLOWLIST_ENV = {
@@ -57,6 +58,7 @@ async function authHeader(email: string) {
 
 beforeEach(async () => {
   stubAccessJwks();
+  await env.DB.exec('DELETE FROM user_household_notifications');
   await env.DB.exec('DELETE FROM chores');
   await env.DB.exec('DELETE FROM join_requests');
   await env.DB.exec('DELETE FROM household_members');
@@ -376,6 +378,10 @@ describe('DELETE /api/members/:id', () => {
   it('removing a member from one household does not affect their membership in another', async () => {
     // Give admin-b (household 2 only, from beforeEach) a second membership in household 1.
     await env.DB.prepare('INSERT INTO household_members (user_id, household_id) VALUES (2, 1)').run();
+    // Opt-in rows in both households (written only for a member, so after the
+    // insert above): removal must delete the household-1 row and keep household 2's.
+    await setHouseholdOptIn(env.DB, 2, 1, true);
+    await setHouseholdOptIn(env.DB, 2, 2, true);
 
     const res = await app.request(
       '/api/members/2',
@@ -391,5 +397,14 @@ describe('DELETE /api/members/:id', () => {
 
     const usersRow = await env.DB.prepare('SELECT id FROM users WHERE id = 2').first<{ id: number }>();
     expect(usersRow).toBeTruthy();
+
+    const removedOptIn = await env.DB.prepare(
+      'SELECT id FROM user_household_notifications WHERE user_id = 2 AND household_id = 1',
+    ).first<{ id: number }>();
+    expect(removedOptIn).toBeNull();
+    const keptOptIn = await env.DB.prepare(
+      'SELECT id FROM user_household_notifications WHERE user_id = 2 AND household_id = 2',
+    ).first<{ id: number }>();
+    expect(keptOptIn).toBeTruthy();
   });
 });

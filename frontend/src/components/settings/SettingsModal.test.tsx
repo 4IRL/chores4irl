@@ -23,15 +23,22 @@ function jsonResponse(body: unknown) {
 
 type Handler = (init?: RequestInit) => Promise<Response>;
 
+// Handlers every modal mount needs unless a test overrides them: the household
+// opt-in list GET defaults to an empty list (no household checkboxes render).
+const DEFAULT_HANDLERS: Record<string, Handler> = {
+  'GET /api/notifications/households': () => jsonResponse({ success: true, data: [] }),
+};
+
 // A configurable fetch stub keyed on "METHOD /path". Any unhandled request
 // throws loudly (mirrors the ChoresView/SettingsModal precedent), so a missing
 // stub surfaces immediately rather than silently 404-ing.
 function makeFetchStub(handlers: Record<string, Handler>) {
+  const allHandlers: Record<string, Handler> = { ...DEFAULT_HANDLERS, ...handlers };
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
     const method = (init?.method ?? 'GET').toUpperCase();
     const key = `${method} ${url}`;
-    const handler = handlers[key];
+    const handler = allHandlers[key];
     if (handler) return handler(init);
     throw new Error(`Unhandled fetch: ${key}`);
   });
@@ -1526,5 +1533,307 @@ describe('SettingsModal — one-time password and generate new', () => {
 
     expect(await screen.findByText(NEW_PASSWORD)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Generating…' })).not.toBeInTheDocument();
+  });
+});
+
+describe('SettingsModal — per-household opt-in', () => {
+  const GROUP_NAME = 'Notify me for these households';
+  const MASTER_OFF_HINT = 'Turn on push notifications to choose households.';
+  const TWO_HOUSEHOLDS = [
+    { householdId: 1, householdName: 'Alpha', optedIn: false },
+    { householdId: 2, householdName: 'Bravo', optedIn: true },
+  ];
+
+  function householdsResponse() {
+    return jsonResponse({ success: true, data: TWO_HOUSEHOLDS });
+  }
+
+  // A promise the test resolves by hand, so a request can be held in flight.
+  function deferredResponse() {
+    let resolve: (response: Response) => void = () => {};
+    const promise = new Promise<Response>((settle) => {
+      resolve = settle;
+    });
+    return {
+      promise,
+      resolveJson: (body: unknown) =>
+        resolve(new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })),
+    };
+  }
+
+  function putCalls(fetchMock: ReturnType<typeof makeFetchStub>) {
+    return fetchMock.mock.calls.filter(([, init]) => (init?.method ?? 'GET').toUpperCase() === 'PUT');
+  }
+
+  it('renders one checkbox per household in a labelled group, enabled while the master is on', async () => {
+    vi.stubGlobal(
+      'fetch',
+      makeFetchStub({
+        'GET /api/notifications': () => jsonResponse({ success: true, data: PROVISIONED }),
+        'GET /api/notifications/households': householdsResponse,
+      }),
+    );
+    renderModal();
+
+    const group = await screen.findByRole('group', { name: GROUP_NAME });
+    const alpha = within(group).getByRole('checkbox', { name: 'Alpha' });
+    const bravo = within(group).getByRole('checkbox', { name: 'Bravo' });
+    expect(alpha).not.toBeChecked();
+    expect(bravo).toBeChecked();
+    expect(alpha).toHaveAttribute('aria-disabled', 'false');
+    expect(bravo).toHaveAttribute('aria-disabled', 'false');
+    expect(group).toHaveAccessibleDescription('');
+  });
+
+  it('toggling PUTs the new choice, locks every household while in flight, and applies the response', async () => {
+    const user = userEvent.setup();
+    const alphaPut = deferredResponse();
+    const bravoPut = deferredResponse();
+    const fetchMock = makeFetchStub({
+      'GET /api/notifications': () => jsonResponse({ success: true, data: PROVISIONED }),
+      'GET /api/notifications/households': householdsResponse,
+      'PUT /api/notifications/households/1': () => alphaPut.promise,
+      'PUT /api/notifications/households/2': () => bravoPut.promise,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderModal();
+
+    const group = await screen.findByRole('group', { name: GROUP_NAME });
+    await user.click(within(group).getByRole('checkbox', { name: 'Alpha' }));
+
+    expect(putCalls(fetchMock)).toHaveLength(1);
+    const [alphaUrl, alphaInit] = putCalls(fetchMock)[0];
+    expect(String(alphaUrl)).toBe('/api/notifications/households/1');
+    expect(new Headers(alphaInit?.headers).get('Content-Type')).toBe('application/json');
+    expect(alphaInit?.body).toBe('{"optedIn":true}');
+
+    // U6: while the PUT is pending every household checkbox is locked.
+    const alpha = within(group).getByRole('checkbox', { name: 'Alpha' });
+    const bravo = within(group).getByRole('checkbox', { name: 'Bravo' });
+    expect(alpha).toHaveAttribute('aria-disabled', 'true');
+    expect(bravo).toHaveAttribute('aria-disabled', 'true');
+    await user.click(alpha);
+    await user.click(bravo);
+    expect(putCalls(fetchMock)).toHaveLength(1);
+
+    await act(async () => {
+      alphaPut.resolveJson({
+        success: true,
+        data: { householdId: 1, householdName: 'Alpha', optedIn: true },
+      });
+    });
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Alpha' })).toBeChecked());
+    expect(screen.getByRole('checkbox', { name: 'Bravo' })).toBeChecked();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Bravo' }));
+    expect(putCalls(fetchMock)).toHaveLength(2);
+    const [bravoUrl, bravoInit] = putCalls(fetchMock)[1];
+    expect(String(bravoUrl)).toBe('/api/notifications/households/2');
+    expect(bravoInit?.body).toBe('{"optedIn":false}');
+
+    await act(async () => {
+      bravoPut.resolveJson({
+        success: true,
+        data: { householdId: 2, householdName: 'Bravo', optedIn: false },
+      });
+    });
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Bravo' })).not.toBeChecked());
+    expect(screen.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
+  });
+
+  it.each([
+    [
+      'a 403 shows the server error',
+      () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ success: false, error: 'Not a member of this household' }), {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+          }),
+        ),
+      'Not a member of this household',
+    ],
+    [
+      'a rejected fetch shows the fallback error',
+      () => Promise.reject(new Error('network down')),
+      'Could not save household choice',
+    ],
+  ])(
+    'a failed PUT leaves the choice unchanged: %s, cleared on the next attempt (U7)',
+    async (_label, failure, text) => {
+      const user = userEvent.setup();
+      const retry = deferredResponse();
+      let attempt = 0;
+      vi.stubGlobal(
+        'fetch',
+        makeFetchStub({
+          'GET /api/notifications': () => jsonResponse({ success: true, data: PROVISIONED }),
+          'GET /api/notifications/households': householdsResponse,
+          'PUT /api/notifications/households/1': () => {
+            attempt += 1;
+            return attempt === 1 ? failure() : retry.promise;
+          },
+        }),
+      );
+      renderModal();
+
+      await screen.findByRole('group', { name: GROUP_NAME });
+      await user.click(screen.getByRole('checkbox', { name: 'Alpha' }));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toBe(text);
+      expect(screen.getByRole('checkbox', { name: 'Alpha' })).not.toBeChecked();
+
+      await user.click(screen.getByRole('checkbox', { name: 'Alpha' }));
+      expect(attempt).toBe(2);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ['not provisioned', NOT_PROVISIONED],
+    ['provisioned but disabled', { ...PROVISIONED, enabled: false }],
+  ])(
+    'master off (%s): toggles keep their state, are aria-disabled and send nothing (DD-4, DD-9)',
+    async (_label, status) => {
+      const user = userEvent.setup();
+      const fetchMock = makeFetchStub({
+        'GET /api/notifications': () => jsonResponse({ success: true, data: status }),
+        'GET /api/notifications/households': householdsResponse,
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      renderModal();
+
+      const group = await screen.findByRole('group', { name: GROUP_NAME });
+      const alpha = within(group).getByRole('checkbox', { name: 'Alpha' });
+      const bravo = within(group).getByRole('checkbox', { name: 'Bravo' });
+      expect(alpha).not.toBeChecked();
+      expect(bravo).toBeChecked();
+      for (const checkbox of [alpha, bravo]) {
+        expect(checkbox).toHaveAttribute('aria-disabled', 'true');
+        expect(checkbox).not.toBeDisabled();
+      }
+
+      // As with the locked master toggle, assert the click's native check-flip was
+      // cancelled (defaultPrevented) rather than `.checked` after it: jsdom does not
+      // revert a cancelled checkbox click the way a real browser does.
+      const prevented: boolean[] = [];
+      const captureClick = (event: MouseEvent) => {
+        if (event.target === alpha || event.target === bravo) prevented.push(event.defaultPrevented);
+      };
+      document.addEventListener('click', captureClick);
+      try {
+        await user.click(alpha);
+        await user.click(bravo);
+      } finally {
+        document.removeEventListener('click', captureClick);
+      }
+      expect(prevented).toEqual([true, true]);
+      expect(putCalls(fetchMock)).toHaveLength(0);
+      expect(group).toHaveAccessibleDescription(MASTER_OFF_HINT);
+    },
+  );
+
+  it('an empty list shows "No households yet." (U8)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      makeFetchStub({
+        'GET /api/notifications': () => jsonResponse({ success: true, data: PROVISIONED }),
+      }),
+    );
+    renderModal();
+
+    const group = await screen.findByRole('group', { name: GROUP_NAME });
+    expect(within(group).getByText('No households yet.')).toBeInTheDocument();
+  });
+
+  it('renders no group while the households GET is pending (DD-8)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      makeFetchStub({
+        'GET /api/notifications': () => jsonResponse({ success: true, data: PROVISIONED }),
+        'GET /api/notifications/households': () => new Promise<Response>(() => {}),
+      }),
+    );
+    renderModal();
+
+    await screen.findByText('Push notifications enabled');
+    expect(screen.queryByRole('group', { name: GROUP_NAME })).not.toBeInTheDocument();
+  });
+
+  it('renders no group while the status GET is pending, even once the list has loaded (DD-8)', async () => {
+    const householdsHandler = vi.fn(householdsResponse);
+    vi.stubGlobal(
+      'fetch',
+      makeFetchStub({
+        'GET /api/notifications': () => new Promise<Response>(() => {}),
+        'GET /api/notifications/households': householdsHandler,
+      }),
+    );
+    renderModal();
+
+    await waitFor(() => expect(householdsHandler).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole('group', { name: GROUP_NAME })).not.toBeInTheDocument();
+  });
+
+  it('a rejected households GET shows an alert and the master toggle still works', async () => {
+    const user = userEvent.setup();
+    const fetchMock = makeFetchStub({
+      'GET /api/notifications': () => jsonResponse({ success: true, data: NOT_PROVISIONED }),
+      'GET /api/notifications/households': () => Promise.reject(new Error('network down')),
+      'POST /api/notifications/enable': () => jsonResponse({ success: true, data: PROVISIONED }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderModal();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load households');
+    expect(screen.queryByRole('group', { name: GROUP_NAME })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: /push notifications/i }));
+    expect(await screen.findByText('Push notifications enabled')).toBeInTheDocument();
+  });
+
+  it('a households GET resolving { success:false } shows its error and no group', async () => {
+    vi.stubGlobal(
+      'fetch',
+      makeFetchStub({
+        'GET /api/notifications': () => jsonResponse({ success: true, data: PROVISIONED }),
+        'GET /api/notifications/households': () => jsonResponse({ success: false, error: 'Unauthorized' }),
+      }),
+    );
+    renderModal();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unauthorized');
+    expect(screen.queryByRole('group', { name: GROUP_NAME })).not.toBeInTheDocument();
+  });
+
+  it('disabling the master keeps the household choices and locks them', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      makeFetchStub({
+        'GET /api/notifications': () => jsonResponse({ success: true, data: PROVISIONED }),
+        'GET /api/notifications/households': householdsResponse,
+        'POST /api/notifications/disable': () =>
+          jsonResponse({ success: true, data: { provisioned: true, enabled: false } }),
+      }),
+    );
+    renderModal();
+
+    await screen.findByRole('group', { name: GROUP_NAME });
+    expect(screen.getByRole('checkbox', { name: 'Bravo' })).toHaveAttribute('aria-disabled', 'false');
+
+    await user.click(screen.getByRole('button', { name: 'Disable' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: /push notifications/i })).not.toBeChecked(),
+    );
+    const alpha = screen.getByRole('checkbox', { name: 'Alpha' });
+    const bravo = screen.getByRole('checkbox', { name: 'Bravo' });
+    expect(alpha).not.toBeChecked();
+    expect(bravo).toBeChecked();
+    expect(alpha).toHaveAttribute('aria-disabled', 'true');
+    expect(bravo).toHaveAttribute('aria-disabled', 'true');
   });
 });

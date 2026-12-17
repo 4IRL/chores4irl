@@ -60,6 +60,9 @@ test('Settings notifications: one-time password, set-up state and generate a new
   await page.route('**/api/notifications/reset-password', (route) =>
     route.fulfill({ json: { success: true, data: { password: 'm4tz-8kqe-v2pa-5hyw' } } }),
   );
+  await page.route('**/api/notifications/households', (route) =>
+    route.fulfill({ json: { success: true, data: [] } }),
+  );
 
   await page.goto('/');
   await expect(page.getByTestId('chore-bar').first()).toBeVisible();

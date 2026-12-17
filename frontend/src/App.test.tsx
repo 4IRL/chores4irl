@@ -973,6 +973,7 @@ describe('App', () => {
         if (url === '/api/notifications') {
           return jsonResponse({ success: true, data: { provisioned: false, enabled: false } });
         }
+        if (url === '/api/notifications/households') return jsonResponse({ success: true, data: [] });
         if (url === '/api/rooms') return jsonResponse(roomsResponse);
         throw new Error(`Unhandled fetch: ${url}`);
       });

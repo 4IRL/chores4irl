@@ -4,6 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import type {
   ApiResponse,
   EnableNotificationsResult,
+  HouseholdNotificationOptIn,
   NewNotificationPassword,
   NotificationStatus,
   SwipeStyle,
@@ -61,6 +62,11 @@ export default function SettingsModal({ swipeStyle, onSwipeStyleChange, onCancel
   const [copiedField, setCopiedField] = useState<CopyField | null>(null);
   const [copyErrorField, setCopyErrorField] = useState<CopyField | null>(null);
 
+  // Per-household opt-ins under the master switch: null until the list loads.
+  const [households, setHouseholds] = useState<HouseholdNotificationOptIn[] | null>(null);
+  const [householdsError, setHouseholdsError] = useState<string | null>(null);
+  const [pendingHouseholdId, setPendingHouseholdId] = useState<number | null>(null);
+
   // One-time password reveal + "generate a new password" flow. The password lives
   // only in this React state (never persisted) and disappears with the modal.
   const [revealedPassword, setRevealedPassword] = useState<string | null>(null);
@@ -95,6 +101,29 @@ export default function SettingsModal({ swipeStyle, onSwipeStyleChange, onCancel
         if (!cancelled) setNotifError('Could not load notification settings');
       } finally {
         if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Mount fetch of the per-household opt-ins: on failure households stays null
+  // (no group renders) and the error shows in its place.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch('/api/notifications/households');
+        const body = (await res.json()) as ApiResponse<HouseholdNotificationOptIn[]>;
+        if (cancelled) return;
+        if (body.success && body.data) {
+          setHouseholds(body.data);
+        } else {
+          setHouseholdsError(body.error ?? 'Could not load households');
+        }
+      } catch {
+        if (!cancelled) setHouseholdsError('Could not load households');
       }
     })();
     return () => {
@@ -199,6 +228,38 @@ export default function SettingsModal({ swipeStyle, onSwipeStyleChange, onCancel
       setNotifError('Could not set up notifications');
     } finally {
       setEnabling(false); // DD-21 — always clear; on failure status stays off, reverting the toggle
+    }
+  }
+
+  // The master switch gates the household toggles (a UI rule; the server accepts
+  // the choice either way), and one PUT at a time locks them all.
+  const householdsLocked = !status.enabled || pendingHouseholdId !== null;
+
+  async function handleHouseholdToggle(item: HouseholdNotificationOptIn) {
+    if (householdsLocked) return;
+    setHouseholdsError(null);
+    setPendingHouseholdId(item.householdId);
+    try {
+      const res = await apiFetch(`/api/notifications/households/${item.householdId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ optedIn: !item.optedIn }),
+      });
+      const body = (await res.json()) as ApiResponse<HouseholdNotificationOptIn>;
+      if (body.success && body.data) {
+        const saved = body.data;
+        setHouseholds((current) =>
+          current
+            ? current.map((entry) => (entry.householdId === saved.householdId ? saved : entry))
+            : current,
+        );
+      } else {
+        setHouseholdsError(body.error ?? 'Could not save household choice');
+      }
+    } catch {
+      setHouseholdsError('Could not save household choice');
+    } finally {
+      setPendingHouseholdId(null);
     }
   }
 
@@ -408,6 +469,53 @@ export default function SettingsModal({ swipeStyle, onSwipeStyleChange, onCancel
           {enabling && (
             <p role="status" className="text-gray-400 text-sm mt-2.5">
               Setting up your notifications…
+            </p>
+          )}
+
+          {households !== null && !loading && (
+            <div
+              role="group"
+              aria-labelledby="notif-households-label"
+              aria-describedby={status.enabled ? undefined : 'notif-households-hint'}
+              className="mt-3"
+            >
+              <p id="notif-households-label" className="text-gray-300 text-sm">
+                Notify me for these households
+              </p>
+              {!status.enabled && (
+                <p id="notif-households-hint" className="text-gray-400 text-xs">
+                  Turn on push notifications to choose households.
+                </p>
+              )}
+              {households.length === 0 ? (
+                <p className="text-gray-400 text-sm mt-1">No households yet.</p>
+              ) : (
+                households.map((item) => (
+                  <label
+                    key={item.householdId}
+                    className="flex items-center gap-2.5 min-h-[44px] text-gray-300 text-sm cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      className="w-[18px] h-[18px] rounded accent-indigo-600"
+                      checked={item.optedIn}
+                      aria-disabled={householdsLocked}
+                      onClick={(event) => {
+                        // Stop the native check-toggle while locked (aria-disabled, not native
+                        // `disabled`), as the master toggle does.
+                        if (householdsLocked) event.preventDefault();
+                      }}
+                      onChange={() => void handleHouseholdToggle(item)}
+                    />
+                    <span className="[overflow-wrap:anywhere]">{item.householdName}</span>
+                  </label>
+                ))
+              )}
+            </div>
+          )}
+          {householdsError && (
+            <p role="alert" className="text-red-400 text-sm mt-3">
+              {householdsError}
             </p>
           )}
 

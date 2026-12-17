@@ -72,6 +72,14 @@ export type EnableNotificationsResult = NotificationStatus & { password?: string
 // POST /api/notifications/reset-password response: a freshly generated ntfy password.
 export type NewNotificationPassword = { password: string };
 
+// GET /api/notifications/households item, and the
+// PUT /api/notifications/households/:householdId response.
+export interface HouseholdNotificationOptIn {
+  householdId: number;
+  householdName: string;
+  optedIn: boolean;
+}
+
 export interface JoinRequest {
   id: number;
   householdId: number;
