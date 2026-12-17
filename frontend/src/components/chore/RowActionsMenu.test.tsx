@@ -251,7 +251,7 @@ describe('RowActionsMenu', () => {
     const { user, trigger } = setup();
     vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({ bottom: 190 } as DOMRect);
     await user.click(trigger);
-    expect(screen.getByRole('menu')).toHaveClass('bottom-full');
+    expect(screen.getByRole('menu')).toHaveAttribute('data-placement', 'up');
   });
 
   it('opens below the button when there is room', async () => {
@@ -259,6 +259,6 @@ describe('RowActionsMenu', () => {
     const { user, trigger } = setup();
     vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({ bottom: 50 } as DOMRect);
     await user.click(trigger);
-    expect(screen.getByRole('menu')).toHaveClass('top-full');
+    expect(screen.getByRole('menu')).toHaveAttribute('data-placement', 'down');
   });
 });

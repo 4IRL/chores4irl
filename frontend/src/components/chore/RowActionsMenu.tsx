@@ -151,6 +151,7 @@ export default function RowActionsMenu({ onEdit, onDelete, disabled = false }: R
             role="menu"
             id={menuId}
             aria-labelledby={buttonId}
+            data-placement={flipUp ? 'up' : 'down'}
             onKeyDown={handleMenuKeyDown}
             className={`absolute right-0 z-40 min-w-32 ${flipUp ? 'bottom-full mb-1' : 'top-full mt-1'} rounded-lg bg-gray-800 py-1 shadow-lg`}
           >
