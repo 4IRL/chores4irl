@@ -1,0 +1,12 @@
+{
+  "app_id": "chores4irlbackup",
+  "destinations": [
+    {
+      "name": "chores4irlbackup_ops",
+      "type": "discord",
+      "kind": "health",
+      "registered": "runtime"
+    }
+  ],
+  "routes": [{ "channel": "backup", "destinations": ["chores4irlbackup_ops"] }]
+}

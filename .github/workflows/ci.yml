@@ -56,6 +56,17 @@ jobs:
       - name: Scripts tests
         run: npm run test:scripts
 
+      - name: Check out 4irl-notifs tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 4IRL/4irl-notifs
+          ref: 69e5fd608e9377682007b9cdebe5e479a91bbca1
+          path: notifs-src
+          persist-credentials: false
+
+      - name: Lint notifs manifest
+        run: node notifs-src/scripts/onboard.mjs lint --manifest "$GITHUB_WORKSPACE/.notifs/manifest.json" --target app
+
   test-backend:
     name: Backend tests
     needs: lint

@@ -2,6 +2,7 @@ node_modules/
 dist/
 .wrangler/
 .claude/
+notifs-src/
 reference/
 backend/worker-configuration.d.ts
 backend/migrations/
