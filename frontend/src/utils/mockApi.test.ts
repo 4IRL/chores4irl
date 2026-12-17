@@ -176,6 +176,56 @@ describe('mockFetch: /api/notifications', () => {
   });
 });
 
+describe('mockFetch: /api/notifications/households', () => {
+  type OptIn = { householdId: number; householdName: string; optedIn: boolean };
+
+  function putOptIn(householdId: number, body: unknown): Promise<Response> {
+    return mockFetch(`/api/notifications/households/${householdId}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  }
+
+  it("GET lists the caller's memberships, all opted out by default", async () => {
+    const res = await mockFetch('/api/notifications/households');
+    expect(res.status).toBe(200);
+    expect(await json<{ success: boolean; data: OptIn[] }>(res)).toEqual({
+      success: true,
+      data: [{ householdId: 1, householdName: 'Preview Household', optedIn: false }],
+    });
+  });
+
+  it('PUT sets the opt-in and a following GET shows it', async () => {
+    const res = await putOptIn(1, { optedIn: true });
+    expect(res.status).toBe(200);
+    expect(await json<{ success: boolean; data: OptIn }>(res)).toEqual({
+      success: true,
+      data: { householdId: 1, householdName: 'Preview Household', optedIn: true },
+    });
+
+    const list = await json<{ data: OptIn[] }>(await mockFetch('/api/notifications/households'));
+    expect(list.data).toEqual([{ householdId: 1, householdName: 'Preview Household', optedIn: true }]);
+  });
+
+  it('PUT on a household the caller is not a member of returns 403', async () => {
+    const res = await putOptIn(2, { optedIn: true });
+    expect(res.status).toBe(403);
+    expect(await json<{ success: boolean; error: string }>(res)).toEqual({
+      success: false,
+      error: 'Not a member of this household',
+    });
+  });
+
+  it('PUT with a non-boolean optedIn returns 400', async () => {
+    const res = await putOptIn(1, { optedIn: 'x' });
+    expect(res.status).toBe(400);
+    expect(await json<{ success: boolean; error: string }>(res)).toEqual({
+      success: false,
+      error: 'Invalid optedIn',
+    });
+  });
+});
+
 describe('mockFetch: /api/chores', () => {
   it('GET returns a non-empty seeded list wrapped in ApiResponse', async () => {
     const res = await mockFetch('/api/chores');
@@ -547,6 +597,16 @@ describe('resetMockData', () => {
     const enabled = await json<{ data: { enabled: boolean } }>(await mockFetch('/api/notifications'));
     expect(enabled.data.enabled).toBe(true);
 
+    // And the household opt-ins.
+    await mockFetch('/api/notifications/households/1', {
+      method: 'PUT',
+      body: JSON.stringify({ optedIn: true }),
+    });
+    const optedIn = await json<{ data: { optedIn: boolean }[] }>(
+      await mockFetch('/api/notifications/households'),
+    );
+    expect(optedIn.data[0].optedIn).toBe(true);
+
     resetMockData();
 
     const afterReset = await json<{ data: ChoreWire[] }>(await mockFetch('/api/chores'));
@@ -555,5 +615,9 @@ describe('resetMockData', () => {
       await mockFetch('/api/notifications'),
     );
     expect(notifs.data).toEqual({ provisioned: false, enabled: false });
+    const optIns = await json<{ data: { optedIn: boolean }[] }>(
+      await mockFetch('/api/notifications/households'),
+    );
+    expect(optIns.data[0].optedIn).toBe(false);
   });
 });

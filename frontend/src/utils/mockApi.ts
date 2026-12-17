@@ -177,6 +177,9 @@ let households: MockHousehold[] = seedHouseholds();
 let joinRequests: MockJoinRequest[] = seedJoinRequests();
 let notifications: MockNotifications = seedNotifications();
 let me = seedMe();
+// Per-household notification opt-ins keyed by household id; an absent key reads
+// as opted out, like a missing user_household_notifications row.
+let householdOptIns: Record<number, boolean> = {};
 let nextChoreId = 4;
 let nextMemberId = 3;
 let nextRoomId = 4;
@@ -192,6 +195,7 @@ export function resetMockData(): void {
   joinRequests = seedJoinRequests();
   notifications = seedNotifications();
   me = seedMe();
+  householdOptIns = {};
   nextChoreId = 4;
   nextMemberId = 3;
   nextRoomId = 4;
@@ -214,6 +218,7 @@ const CHORE_RESTORE_RE = /^\/api\/chores\/(\d+)\/restore$/;
 const MEMBER_ID_RE = /^\/api\/members\/(\d+)$/;
 const ROOM_ID_RE = /^\/api\/rooms\/(\d+)$/;
 const HOUSEHOLD_ID_RE = /^\/api\/households\/(\d+)$/;
+const NOTIF_HOUSEHOLD_ID_RE = /^\/api\/notifications\/households\/(\d+)$/;
 const JOIN_REQUEST_APPROVE_RE = /^\/api\/admin\/join-requests\/(\d+)\/approve$/;
 const JOIN_REQUEST_DENY_RE = /^\/api\/admin\/join-requests\/(\d+)\/deny$/;
 const ADMIN_USER_ID_RE = /^\/api\/admin\/users\/(\d+)$/;
@@ -292,6 +297,35 @@ export async function mockFetch(path: string, init?: RequestInit): Promise<Respo
     }
     notifications = { ...notifications, enabled: false };
     return jsonResponse({ success: true, data: { provisioned: true, enabled: false } });
+  }
+  // Per-household opt-in: lists the caller's memberships in binary name order
+  // (SQLite's default ORDER BY h.name). PUT is allowed whatever the master state.
+  if (path === '/api/notifications/households' && method === 'GET') {
+    const data = me.memberships
+      .map((m) => ({
+        householdId: m.householdId,
+        householdName: m.householdName,
+        optedIn: householdOptIns[m.householdId] ?? false,
+      }))
+      .sort((a, b) => (a.householdName < b.householdName ? -1 : a.householdName > b.householdName ? 1 : 0));
+    return jsonResponse({ success: true, data });
+  }
+  const notifHouseholdMatch = path.match(NOTIF_HOUSEHOLD_ID_RE);
+  if (notifHouseholdMatch && method === 'PUT') {
+    const householdId = Number(notifHouseholdMatch[1]);
+    const body = parseBody(init);
+    if (typeof body.optedIn !== 'boolean') {
+      return jsonResponse({ success: false, error: 'Invalid optedIn' }, 400);
+    }
+    const membership = me.memberships.find((m) => m.householdId === householdId);
+    if (!membership) {
+      return jsonResponse({ success: false, error: 'Not a member of this household' }, 403);
+    }
+    householdOptIns = { ...householdOptIns, [householdId]: body.optedIn };
+    return jsonResponse({
+      success: true,
+      data: { householdId, householdName: membership.householdName, optedIn: body.optedIn },
+    });
   }
 
   if (path === '/api/chores' && method === 'GET') {

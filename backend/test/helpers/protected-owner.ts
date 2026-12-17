@@ -20,6 +20,7 @@ END`;
 // semicolons inside it.
 export async function cleanupProtectedOwnerRow(db: D1Database, userId: number): Promise<void> {
   await db.prepare('DROP TRIGGER prevent_owner_account_deletion').run();
+  await db.prepare('DELETE FROM user_household_notifications WHERE user_id = ?').bind(userId).run();
   await db.prepare('DELETE FROM household_members WHERE user_id = ?').bind(userId).run();
   await db.prepare('UPDATE household_members SET invited_by = NULL WHERE invited_by = ?').bind(userId).run();
   await db.prepare('DELETE FROM join_requests WHERE requested_by = ?').bind(userId).run();

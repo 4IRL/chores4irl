@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import app from '../../src/app.js';
 import { getProvisioning, saveProvisioning, setEnabled } from '../../src/notifications.js';
+import { seedAdditionalMembership } from '../helpers/seed.js';
 import { signTestJwt } from '../helpers/sign-test-jwt.js';
 import { stubAccessJwks, testEnv, TEST_ACCESS_AUD, TEST_JWKS_URL } from '../helpers/access-test-env.js';
 import primaryJwks from '../fixtures/test-jwks.json' with { type: 'json' };
@@ -134,9 +135,11 @@ function requestEnv() {
 
 beforeEach(async () => {
   stubAccessJwks();
+  await env.DB.exec('DELETE FROM user_household_notifications');
   await env.DB.exec('DELETE FROM user_notifications');
   await env.DB.exec('DELETE FROM household_members');
   await env.DB.exec('DELETE FROM users');
+  await env.DB.exec('DELETE FROM households');
   await env.DB.prepare('INSERT INTO users (id, email, is_admin) VALUES (?, ?, 0)').bind(USER_ID, EMAIL).run();
 });
 
@@ -1147,5 +1150,133 @@ describe('POST /api/notifications/disable', () => {
       requestEnv(),
     );
     expect(res.status).toBe(409);
+  });
+});
+
+// Households 1 'Alpha', 2 'Bravo', 3 'Charlie'; USER_ID is a member of 1 and 2
+// only (3 exists so the membership check has a real non-member household).
+async function seedOptInHouseholds() {
+  for (const [id, name] of [
+    [1, 'Alpha'],
+    [2, 'Bravo'],
+    [3, 'Charlie'],
+  ] as const) {
+    await env.DB.prepare("INSERT INTO households (id, name, timezone) VALUES (?, ?, 'UTC')")
+      .bind(id, name)
+      .run();
+  }
+  await seedAdditionalMembership(USER_ID, 1);
+  await seedAdditionalMembership(USER_ID, 2);
+}
+
+async function putOptIn(householdId: number | string, body: unknown, headers: Record<string, string> = {}) {
+  return app.request(
+    `/api/notifications/households/${householdId}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    },
+    requestEnv(),
+  );
+}
+
+async function getOptIns() {
+  const res = await app.request(
+    '/api/notifications/households',
+    { headers: await authHeader(EMAIL) },
+    requestEnv(),
+  );
+  return { res, body: (await res.json()) as { success: boolean; data?: unknown; error?: string } };
+}
+
+describe('GET /api/notifications/households', () => {
+  beforeEach(seedOptInHouseholds);
+
+  it("lists only the caller's households, ordered by name, all opted out by default", async () => {
+    const { res, body } = await getOptIns();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(body).toEqual({
+      success: true,
+      data: [
+        { householdId: 1, householdName: 'Alpha', optedIn: false },
+        { householdId: 2, householdName: 'Bravo', optedIn: false },
+      ],
+    });
+  });
+
+  it('returns 401 with Cache-Control: no-store without a JWT', async () => {
+    const res = await app.request('/api/notifications/households', {}, requestEnv());
+    expect(res.status).toBe(401);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+  });
+});
+
+describe('PUT /api/notifications/households/:householdId', () => {
+  beforeEach(seedOptInHouseholds);
+
+  it('opts in, shows it on the next GET, and opts back out', async () => {
+    const res = await putOptIn(2, { optedIn: true }, await authHeader(EMAIL));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      success: true,
+      data: { householdId: 2, householdName: 'Bravo', optedIn: true },
+    });
+
+    const { body } = await getOptIns();
+    expect(body.data).toEqual([
+      { householdId: 1, householdName: 'Alpha', optedIn: false },
+      { householdId: 2, householdName: 'Bravo', optedIn: true },
+    ]);
+
+    const off = await putOptIn(2, { optedIn: false }, await authHeader(EMAIL));
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({
+      success: true,
+      data: { householdId: 2, householdName: 'Bravo', optedIn: false },
+    });
+  });
+
+  it('returns 403 for a household the caller is not a member of, and writes no row', async () => {
+    const res = await putOptIn(3, { optedIn: true }, await authHeader(EMAIL));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ success: false, error: 'Not a member of this household' });
+    const rows = await env.DB.prepare(
+      'SELECT id FROM user_household_notifications WHERE household_id = 3',
+    ).all();
+    expect(rows.results).toHaveLength(0);
+  });
+
+  it('returns 400 for a non-numeric household id', async () => {
+    const res = await putOptIn('abc', { optedIn: true }, await authHeader(EMAIL));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: 'Invalid household id' });
+  });
+
+  it.each([[{ optedIn: 'yes' }], [{}]])('returns 400 when optedIn is not a boolean (%j)', async (body) => {
+    const res = await putOptIn(2, body, await authHeader(EMAIL));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ success: false, error: 'Invalid optedIn' });
+    const rows = await env.DB.prepare('SELECT id FROM user_household_notifications').all();
+    expect(rows.results).toHaveLength(0);
+  });
+
+  it('saves the choice while the user has no user_notifications row (master off)', async () => {
+    expect(await getProvisioning(env.DB, USER_ID)).toBeNull();
+    const res = await putOptIn(1, { optedIn: true }, await authHeader(EMAIL));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      success: true,
+      data: { householdId: 1, householdName: 'Alpha', optedIn: true },
+    });
+  });
+
+  it('returns 401 with Cache-Control: no-store without a JWT, and writes no row', async () => {
+    const res = await putOptIn(2, { optedIn: true });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    const rows = await env.DB.prepare('SELECT id FROM user_household_notifications').all();
+    expect(rows.results).toHaveLength(0);
   });
 });

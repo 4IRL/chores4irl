@@ -1,7 +1,12 @@
-// DB-only data-access module for the user_notifications table. Flat functions
-// taking the D1 handle first, returning discriminated unions. Deliberately does
-// NO wire shaping — the NotificationStatus wire type is built by the route from
-// getProvisioning(...) + env (DD-17), so there is exactly one read accessor here.
+// DB-only data-access module for the user_notifications and
+// user_household_notifications tables. Flat functions taking the D1 handle
+// first. The user_notifications helpers return discriminated unions and do NO
+// wire shaping — the NotificationStatus wire type is built by the route from
+// getProvisioning(...) + env (DD-17), so getProvisioning is the one
+// user_notifications read accessor. The household opt-in helpers are additional
+// readers that return the shared HouseholdNotificationOptIn type directly (as
+// chores.ts returns Chore).
+import type { HouseholdNotificationOptIn } from '../../types/SharedTypes.js';
 
 // Private snake_case shape of a user_notifications row as read from D1.
 type UserNotificationRow = {
@@ -82,4 +87,75 @@ export async function setEnabled(
   }
 
   return { status: 'ok' };
+}
+
+// Private snake_case shape of a household opt-in row as read from D1. enabled is
+// null when the user is a member but has never toggled that household.
+type HouseholdOptInRow = {
+  household_id: number;
+  household_name: string;
+  enabled: number | null;
+};
+
+const HOUSEHOLD_OPT_IN_SELECT = `SELECT hm.household_id AS household_id, h.name AS household_name, uhn.enabled AS enabled
+  FROM household_members hm
+  JOIN households h ON h.id = hm.household_id
+  LEFT JOIN user_household_notifications uhn
+    ON uhn.user_id = hm.user_id AND uhn.household_id = hm.household_id
+  WHERE hm.user_id = ?`;
+
+function toHouseholdOptIn(row: HouseholdOptInRow): HouseholdNotificationOptIn {
+  return { householdId: row.household_id, householdName: row.household_name, optedIn: row.enabled === 1 };
+}
+
+// Every household the user belongs to, ordered by name, with their opt-in
+// (no row = off). Driven by household_members, so a stray opt-in row for a
+// household the user has left is never listed.
+export async function listHouseholdOptIns(
+  db: D1Database,
+  userId: number,
+): Promise<HouseholdNotificationOptIn[]> {
+  const { results } = await db
+    .prepare(`${HOUSEHOLD_OPT_IN_SELECT} ORDER BY h.name`)
+    .bind(userId)
+    .all<HouseholdOptInRow>();
+  return results.map(toHouseholdOptIn);
+}
+
+// One household's opt-in for the user; null when the user is not a member.
+export async function getHouseholdOptIn(
+  db: D1Database,
+  userId: number,
+  householdId: number,
+): Promise<HouseholdNotificationOptIn | null> {
+  const row = await db
+    .prepare(`${HOUSEHOLD_OPT_IN_SELECT} AND hm.household_id = ?`)
+    .bind(userId, householdId)
+    .first<HouseholdOptInRow>();
+  return row ? toHouseholdOptIn(row) : null;
+}
+
+// Upserts the user's opt-in for one household, only if they are a member. One
+// statement, so the membership check and the write cannot race a concurrent
+// member removal. Returns true when a row was inserted or updated, false for a
+// non-member (no row written). The WHERE on the SELECT is required: without it
+// SQLite parses ON CONFLICT as part of a join rather than the upsert clause.
+export async function setHouseholdOptIn(
+  db: D1Database,
+  userId: number,
+  householdId: number,
+  optedIn: boolean,
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `INSERT INTO user_household_notifications (user_id, household_id, enabled)
+       SELECT ?, ?, ?
+       WHERE EXISTS (SELECT 1 FROM household_members WHERE user_id = ? AND household_id = ?)
+       ON CONFLICT(user_id, household_id) DO UPDATE SET
+         enabled = excluded.enabled,
+         updated_at = CURRENT_TIMESTAMP`,
+    )
+    .bind(userId, householdId, optedIn ? 1 : 0, userId, householdId)
+    .run();
+  return result.meta.changes > 0;
 }

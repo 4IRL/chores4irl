@@ -212,9 +212,15 @@ export async function removeHouseholdMember(
   householdId: number,
   userId: number,
 ): Promise<boolean> {
-  const result = await db
-    .prepare('DELETE FROM household_members WHERE user_id = ? AND household_id = ?')
-    .bind(userId, householdId)
-    .run();
+  // Opt-in row first (no ON DELETE on its FKs); return the membership delete's
+  // changes so removing a non-member still reports false (404).
+  const [, result] = await db.batch([
+    db
+      .prepare('DELETE FROM user_household_notifications WHERE user_id = ? AND household_id = ?')
+      .bind(userId, householdId),
+    db
+      .prepare('DELETE FROM household_members WHERE user_id = ? AND household_id = ?')
+      .bind(userId, householdId),
+  ]);
   return result.meta.changes > 0;
 }
