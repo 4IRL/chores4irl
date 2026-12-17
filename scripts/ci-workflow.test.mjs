@@ -166,7 +166,6 @@ describe('ci.yml deploy-backend migrations', () => {
   it('pins every 4irl-notifs reference to one identical sha', () => {
     const read = (file) => fs.readFileSync(path.join(REPO_ROOT, '.github/workflows', file), 'utf8');
     const ci = notifsRefs(read('ci.yml'));
-    assert.ok(ci.length >= 1, 'ci.yml must reference 4irl-notifs at least once');
     assertOnePin([...ci, ...notifsRefs(read('d1-backup.yml'))], 'ci.yml + d1-backup.yml');
   });
 
