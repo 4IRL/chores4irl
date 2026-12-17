@@ -46,7 +46,7 @@ async function run({ env = ENV, response, error, testMode = false } = {}) {
     if (error) throw error;
     return response;
   };
-  const rc = await sendAlert({ env, fetchImpl, log: (l) => lines.push(l), test: testMode });
+  const rc = await sendAlert({ env, fetchImpl, log: (line) => lines.push(line), test: testMode });
   return { rc, calls, out: lines.join('\n') };
 }
 
@@ -175,9 +175,9 @@ test('secrets echoed in error body, code or thrown error are scrubbed', async ()
 test('script imports only node: builtins', () => {
   const src = fs.readFileSync(SCRIPT, 'utf8');
   const specs = [
-    ...[...src.matchAll(/^\s*import\s[^'"]*?from\s*['"]([^'"]+)['"]/gm)].map((m) => m[1]),
-    ...[...src.matchAll(/^\s*import\s*['"]([^'"]+)['"]/gm)].map((m) => m[1]),
-    ...[...src.matchAll(/\b(?:import|require)\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]),
+    ...[...src.matchAll(/^\s*import\s[^'"]*?from\s*['"]([^'"]+)['"]/gm)].map((match) => match[1]),
+    ...[...src.matchAll(/^\s*import\s*['"]([^'"]+)['"]/gm)].map((match) => match[1]),
+    ...[...src.matchAll(/\b(?:import|require)\(\s*['"]([^'"]+)['"]/g)].map((match) => match[1]),
   ];
   assert.ok(specs.length > 0);
   for (const spec of specs) assert.equal(spec.startsWith('node:'), true, spec);
@@ -185,7 +185,12 @@ test('script imports only node: builtins', () => {
 });
 
 test('CLI with empty env exits 1 naming the missing var', () => {
-  const r = spawnSync(process.execPath, [SCRIPT], { env: {}, encoding: 'utf8' });
-  assert.equal(r.status, 1);
-  assert.ok((r.stdout + r.stderr).includes('missing NOTIFS_APP_KEY'));
+  const result = spawnSync(process.execPath, [SCRIPT], { env: {}, encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.ok((result.stdout + result.stderr).includes('missing NOTIFS_APP_KEY'));
+});
+
+test('CLI --test flag is wired through to the alert run', () => {
+  const result = spawnSync(process.execPath, [SCRIPT, '--test'], { env: {}, encoding: 'utf8' });
+  assert.ok((result.stdout + result.stderr).includes('start: d1-backup-alert test=true'));
 });

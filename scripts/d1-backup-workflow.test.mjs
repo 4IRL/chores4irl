@@ -52,7 +52,7 @@ const ALL_NAMES = [
   PRUNE,
 ];
 const R2_STEPS = [UPLOAD, VERIFY, DELETE_FAILED, PRUNE];
-const runs = () => job.steps.filter((s) => typeof s.run === 'string');
+const runs = () => job.steps.filter((step) => typeof step.run === 'string');
 const anyKey = (node, key) =>
   node !== null &&
   typeof node === 'object' &&
@@ -61,7 +61,7 @@ const anyKey = (node, key) =>
 describe('d1-backup.yml shape', () => {
   it('has the exact steps in order, smoke between verify and delete failed object', () => {
     assert.deepEqual(
-      job.steps.map((s) => s.name),
+      job.steps.map((step) => step.name),
       ALL_NAMES,
     );
     assert.ok(stepIndex(VERIFY) < stepIndex(SMOKE) && stepIndex(SMOKE) < stepIndex(DELETE_FAILED));
@@ -83,7 +83,8 @@ describe('d1-backup.yml shape', () => {
     assert.equal(job.if, "github.event_name == 'schedule' || inputs.target == 'backup'");
     assert.deepEqual(workflow.permissions, { contents: 'read' });
     assert.deepEqual(workflow.concurrency, {
-      group: "${{ inputs.target == 'notifs-apply' && 'd1-backup-notifs-apply' || 'd1-backup' }}",
+      group:
+        "${{ (inputs.target == 'notifs-apply' || inputs.target == 'alert-test') && 'd1-backup-notifs-apply' || 'd1-backup' }}",
       'cancel-in-progress': false,
     });
     assert.equal(job['timeout-minutes'], 20);
@@ -181,9 +182,9 @@ describe('d1-backup.yml dump gates and traps', () => {
       if ([EXPORT, CHECK, ENCRYPT, SMOKE].includes(step.name)) continue;
       assert.ok(!step.run.includes('trap'), `${step.name} contains trap`);
     }
-    const withExit = runs().filter((s) => /' EXIT/.test(s.run));
+    const withExit = runs().filter((step) => /' EXIT/.test(step.run));
     assert.deepEqual(
-      withExit.map((s) => s.name),
+      withExit.map((step) => step.name),
       [SMOKE],
     );
   });
@@ -201,7 +202,7 @@ describe('d1-backup.yml upload, verify and key', () => {
   it('uploads the .gpg, never backup.sql', () => {
     const run = stepNamed(UPLOAD).run;
     assert.equal(run.split('aws s3 cp').length - 1, 1);
-    const cp = run.split('\n').find((l) => l.includes('aws s3 cp'));
+    const cp = run.split('\n').find((line) => line.includes('aws s3 cp'));
     assert.ok(cp, 'no aws s3 cp');
     assert.ok(cp.includes('"s3://$D1_BACKUP_BUCKET/$D1_BACKUP_KEY"'));
     assert.ok(cp.includes('backup.sql.gpg'));
@@ -223,9 +224,9 @@ describe('d1-backup.yml upload, verify and key', () => {
   });
 
   it('generates the key once and exports it after test -n', () => {
-    const withKey = runs().filter((s) => s.run.includes('scripts/d1-backup.mjs key'));
+    const withKey = runs().filter((step) => step.run.includes('scripts/d1-backup.mjs key'));
     assert.deepEqual(
-      withKey.map((s) => s.name),
+      withKey.map((step) => step.name),
       [GENKEY],
     );
     const run = withKey[0].run;
@@ -302,7 +303,7 @@ describe('d1-backup.yml prune', () => {
 describe('d1-backup.yml passphrase and secrets', () => {
   it('feeds the passphrase to gpg on stdin only', () => {
     const run = stepNamed(ENCRYPT).run;
-    const gpgLine = run.split('\n').find((l) => l.includes('gpg '));
+    const gpgLine = run.split('\n').find((line) => line.includes('gpg '));
     assert.ok(gpgLine.includes('--passphrase-fd 0'));
     assert.ok(!gpgLine.includes('--passphrase '));
     assert.ok(!gpgLine.includes('--passphrase='));
@@ -334,7 +335,7 @@ describe('d1-backup.yml passphrase and secrets', () => {
     };
     for (const step of job.steps) {
       const used = [
-        ...new Set([...JSON.stringify(step).matchAll(/secrets\.(\w+)/g)].map((m) => m[1])),
+        ...new Set([...JSON.stringify(step).matchAll(/secrets\.(\w+)/g)].map((match) => match[1])),
       ].sort();
       assert.deepEqual(used, [...(allowed[step.name] ?? [])].sort(), `secrets in ${step.name}`);
       assert.ok(
@@ -388,7 +389,7 @@ describe('d1-backup.yml backup job has no hub access', () => {
   it('has no permissions override, no id-token and no alert step', () => {
     assert.equal(job.permissions, undefined);
     assert.equal(anyKey(job, 'id-token'), false);
-    assert.ok(!job.steps.some((s) => s.name === NOTIFY));
+    assert.ok(!job.steps.some((step) => step.name === NOTIFY));
     assert.ok(!JSON.stringify(workflow).includes(OLD_WEBHOOK));
   });
 });
@@ -396,7 +397,7 @@ describe('d1-backup.yml backup job has no hub access', () => {
 describe('d1-backup.yml alert job', () => {
   const alert = workflow.jobs.alert;
   const named = (name) => {
-    const step = alert.steps.find((s) => s.name === name);
+    const step = alert.steps.find((step) => step.name === name);
     assert.ok(step, `missing alert step ${name}`);
     return step;
   };
@@ -408,7 +409,7 @@ describe('d1-backup.yml alert job', () => {
     assert.equal(alert.environment, undefined);
     assert.equal(alert.defaults.run.shell, 'bash');
     assert.deepEqual(
-      alert.steps.map((s) => s.name),
+      alert.steps.map((step) => step.name),
       [CHECKOUT, SETUP_NODE, 'Exchange notifs key', NOTIFY],
     );
   });
@@ -444,7 +445,7 @@ describe('d1-backup.yml alert job', () => {
     for (const step of alert.steps) {
       assert.ok(!JSON.stringify(step.run ?? '').includes('${{'), `${step.name} templates into run`);
       const used = [
-        ...new Set([...JSON.stringify(step).matchAll(/secrets\.(\w+)/g)].map((m) => m[1])),
+        ...new Set([...JSON.stringify(step).matchAll(/secrets\.(\w+)/g)].map((match) => match[1])),
       ].sort();
       const expected =
         step.name === 'Exchange notifs key' || step.name === NOTIFY
@@ -488,10 +489,10 @@ describe('d1-backup.yml alert-test job', () => {
     }
     const last = alertTest.steps[alertTest.steps.length - 1];
     assert.match(
-      last.run.split('\n').find((l) => l.includes('d1-backup-alert.mjs')),
+      last.run.split('\n').find((line) => line.includes('d1-backup-alert.mjs')),
       /--test/,
     );
-    assert.equal('manifest' in alertTest.steps.find((s) => s.id === 'notifs').with, false);
+    assert.equal('manifest' in alertTest.steps.find((step) => step.id === 'notifs').with, false);
   });
 
   it('bounds step timeouts below the job timeout', () => {
@@ -507,12 +508,12 @@ describe('d1-backup.yml alert-test job', () => {
 
 describe('d1-backup.yml notifs-apply', () => {
   const apply = workflow.jobs['notifs-apply'];
-  const applyStep = () => apply.steps.find((s) => String(s.uses ?? '').includes('4irl-notifs'));
+  const applyStep = () => apply.steps.find((step) => String(step.uses ?? '').includes('4irl-notifs'));
 
   it('is dispatch-only and main-only; id-token holders are exactly the hub jobs', () => {
     assert.deepEqual(Object.keys(workflow.jobs).sort(), ['alert', 'alert-test', 'backup', 'notifs-apply']);
     const holders = Object.entries(workflow.jobs)
-      .filter(([, j]) => anyKey(j, 'id-token'))
+      .filter(([, job]) => anyKey(job, 'id-token'))
       .map(([name]) => name)
       .sort();
     assert.deepEqual(holders, ['alert', 'alert-test', 'notifs-apply']);
@@ -565,7 +566,7 @@ describe('d1-backup.yml notifs-apply', () => {
   it('references secrets only in with: or env:', () => {
     for (const step of apply.steps) {
       assert.ok(!JSON.stringify(step.run ?? '').includes('secrets.'), `${step.name} run uses secrets`);
-      const used = [...JSON.stringify(step).matchAll(/secrets\.(\w+)/g)].map((m) => m[1]);
+      const used = [...JSON.stringify(step).matchAll(/secrets\.(\w+)/g)].map((match) => match[1]);
       for (const name of used) {
         assert.match(name, /^NOTIFS_DELIVERY_ACCESS_CLIENT_(ID|SECRET)$/);
       }

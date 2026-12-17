@@ -31,7 +31,7 @@ export function buildAlert({ runUrl, runId, runAttempt, test }) {
 }
 
 function makeScrub(secrets) {
-  const values = secrets.filter((s) => typeof s === 'string' && s.length > 0);
+  const values = secrets.filter((secret) => typeof secret === 'string' && secret.length > 0);
   return (value) => {
     let text = String(value);
     for (const secret of values) text = text.split(secret).join(REDACTED);
@@ -106,12 +106,13 @@ export async function sendAlert({ env, fetchImpl, log, now = () => Date.now(), t
     return finish(1);
   }
   say(`message id=${message.message_id} duplicate=${Boolean(parsed.duplicate)}`);
-  for (const d of deliveries) say(`delivery destination=${d.destination} state=${d.state}`);
+  for (const delivery of deliveries)
+    say(`delivery destination=${delivery.destination} state=${delivery.state}`);
   if (deliveries.length === 0) {
     say('no deliveries');
     return finish(1);
   }
-  if (!deliveries.every((d) => d.state === 'delivered')) {
+  if (!deliveries.every((delivery) => delivery.state === 'delivered')) {
     say('not every delivery delivered');
     return finish(1);
   }

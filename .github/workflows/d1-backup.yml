@@ -34,8 +34,8 @@ env:
   D1_BACKUP_KEEP: ${{ inputs.keep || '8' }}
 
 concurrency:
-  # a notifs-apply dispatch uses its own group so it can never displace a pending backup run
-  group: ${{ inputs.target == 'notifs-apply' && 'd1-backup-notifs-apply' || 'd1-backup' }}
+  # notifs-apply and alert-test dispatches share their own group so they can never displace a pending backup run
+  group: ${{ (inputs.target == 'notifs-apply' || inputs.target == 'alert-test') && 'd1-backup-notifs-apply' || 'd1-backup' }}
   cancel-in-progress: false
 
 jobs:
