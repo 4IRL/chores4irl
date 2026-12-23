@@ -626,8 +626,10 @@ lint + test-frontend ──→ deploy-preview  (PR only, not dependabot[bot]: pa
   missing there.
 - The check and preview jobs restore an installed `node_modules` from the Actions cache (keyed on the
   lockfile and the `package.json` files) and run `npm ci` only on a miss; the steps are shared through YAML
-  anchors defined in the `lint` job. The production deploy jobs always run a clean `npm ci`. `test-e2e` also
-  caches the Playwright browsers, keyed on the Playwright version.
+  anchors defined in the `lint` job. The production deploy jobs always run a clean `npm ci`. `test-e2e` runs
+  in Playwright's prebuilt image, which ships the browsers and WebKit's system packages. When bumping
+  `@playwright/test`, update the image tag and digest in `ci.yml` too; `ci-workflow.test.mjs` fails if the
+  versions differ.
 - `deploy-backend`/`deploy-frontend` only run on a **push to `main`** (i.e. after a PR merges), and only
   after all four check jobs pass — that's the full gate for a production release.
 - `deploy-preview` runs on **every PR except Dependabot's**, gated by the cheaper `lint` + `test-frontend`
