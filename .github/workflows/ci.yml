@@ -158,7 +158,12 @@ jobs:
   test-e2e:
     name: End-to-end tests
     runs-on: ubuntu-latest
-    # A stalled Playwright browser/apt download otherwise hangs until the 6h default.
+    # The image ships the browsers and WebKit's system packages. Installing those with apt
+    # took over a minute, and once hit the job timeout on a slow Ubuntu mirror. The tag must
+    # match the @playwright/test version (scripts/ci-workflow.test.mjs enforces it).
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.1-resolute@sha256:6b3d024edb132382b0064c4ca56abec52d5df95b93c63dd61a81d3a37abdef7f
+    # A stalled download otherwise hangs until the 6h default.
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -176,21 +181,6 @@ jobs:
 
       - name: Set up local dev vars
         run: cp backend/.dev.vars.example backend/.dev.vars
-
-      - name: Read Playwright version
-        id: playwright
-        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Playwright browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-shell-webkit
-
-      # Runs on a cache hit too: it skips browsers already present but still installs
-      # the system packages. --only-shell drops full Chrome, which headless runs never use.
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps --only-shell chromium webkit
 
       - name: Run e2e tests
         run: npm run test:e2e
