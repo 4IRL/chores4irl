@@ -11,6 +11,9 @@ import { compareTables, missingTriggers, parseDump, wranglerFailureMessage } fro
 const BACKEND = path.join(REPO_ROOT, 'backend');
 const SCRIPT = path.join(REPO_ROOT, 'scripts', 'd1-restore.mjs');
 const STATE_DIR = path.join(BACKEND, '.wrangler', 'state');
+const WRANGLER_BIN = path.join(REPO_ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
+// Each test is mostly wrangler child processes; the cap bounds memory on many-core hosts.
+const CONCURRENCY = Math.min(os.availableParallelism(), 6);
 const TRIGGER = 'prevent_owner_account_deletion';
 const PASSPHRASE = 'correct horse battery staple';
 const GPG_FLAGS = [
@@ -56,30 +59,41 @@ function snapshot(dir) {
   return out.sort().join('\n');
 }
 
-function wrangler(args) {
-  const res = spawnSync('npx', ['wrangler', ...args], {
+// Async (never spawnSync) so concurrent tests can overlap.
+function runChild(cmd, args, options) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
+    child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
+    child.on('error', reject);
+    child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr }));
+  });
+}
+
+async function wrangler(args) {
+  const res = await runChild(process.execPath, [WRANGLER_BIN, ...args], {
     cwd: BACKEND,
-    encoding: 'utf8',
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
-    maxBuffer: 64 * 1024 * 1024,
   });
   assert.equal(res.status, 0, `wrangler ${args.join(' ')} failed:\n${res.stdout}\n${res.stderr}`);
   return res.stdout;
 }
 
-function queryRows(extra, sql) {
-  const out = wrangler(['d1', 'execute', 'DB', '--local', ...extra, '--json', '--command', sql]);
+async function queryRows(extra, sql) {
+  const out = await wrangler(['d1', 'execute', 'DB', '--local', ...extra, '--json', '--command', sql]);
   return JSON.parse(out)[0].results;
 }
 
 const USER_TABLES_SQL =
   "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY name";
 
-function countsOf(extra) {
-  const names = queryRows(extra, USER_TABLES_SQL).map((r) => r.name);
+async function countsOf(extra) {
+  const names = (await queryRows(extra, USER_TABLES_SQL)).map((r) => r.name);
   if (names.length === 0) return {};
   const sql = names.map((n) => `SELECT count(*) AS c FROM "${n}"`).join('; ');
-  const out = wrangler(['d1', 'execute', 'DB', '--local', ...extra, '--json', '--command', sql]);
+  const out = await wrangler(['d1', 'execute', 'DB', '--local', ...extra, '--json', '--command', sql]);
   const sets = JSON.parse(out);
   assert.equal(sets.length, names.length);
   return Object.fromEntries(names.map((n, i) => [n, sets[i].results[0].c]));
@@ -98,13 +112,11 @@ function encrypt(plainPath, outPath) {
   assert.equal(res.status, 0, `gpg encrypt failed: ${res.stderr}`);
 }
 
-function restore(args, { env = {}, tmpdir } = {}) {
+async function restore(args, { env = {}, tmpdir } = {}) {
   const tmp = tmpdir ?? mkroot('tmp');
-  const res = spawnSync('node', [SCRIPT, ...args], {
+  const res = await runChild('node', [SCRIPT, ...args], {
     cwd: REPO_ROOT,
-    encoding: 'utf8',
     env: { ...gpgEnv(), D1_BACKUP_PASSPHRASE: PASSPHRASE, TMPDIR: tmp, ...env },
-    maxBuffer: 64 * 1024 * 1024,
   });
   return { ...res, tmp, lines: res.stdout.split('\n').filter((l) => l !== '') };
 }
@@ -123,8 +135,8 @@ const tableLines = (res) =>
     }),
   );
 
-describe('d1-restore.mjs', { timeout: 600000 }, () => {
-  before(() => {
+describe('d1-restore.mjs', { timeout: 600000, concurrency: CONCURRENCY }, () => {
+  before(async () => {
     const gpg = spawnSync('gpg', ['--version'], { encoding: 'utf8' });
     assert.equal(gpg.status, 0, 'gpg required: install gnupg (gpg --version failed)');
 
@@ -144,8 +156,8 @@ describe('d1-restore.mjs', { timeout: 600000 }, () => {
     fs.writeFileSync(sourceConfig, toml);
     const cfg = ['--config', sourceConfig];
 
-    wrangler(['d1', 'migrations', 'apply', 'DB', '--local', ...cfg]);
-    wrangler([
+    await wrangler(['d1', 'migrations', 'apply', 'DB', '--local', ...cfg]);
+    await wrangler([
       'd1',
       'execute',
       'DB',
@@ -163,8 +175,8 @@ describe('d1-restore.mjs', { timeout: 600000 }, () => {
       ].join('; '),
     ]);
     dumpPath = path.join(work, 'dump.sql');
-    wrangler(['d1', 'export', 'DB', '--local', ...cfg, '--output', dumpPath]);
-    sourceCounts = countsOf(cfg);
+    await wrangler(['d1', 'export', 'DB', '--local', ...cfg, '--output', dumpPath]);
+    sourceCounts = await countsOf(cfg);
   });
 
   after(() => {
@@ -172,6 +184,8 @@ describe('d1-restore.mjs', { timeout: 600000 }, () => {
       spawnSync('gpgconf', ['--kill', 'gpg-agent'], { env: gpgEnv(), stdio: 'ignore' });
     }
     for (const dir of roots) fs.rmSync(dir, { recursive: true, force: true });
+    // Here, not in a test: tests run concurrently, so only the hook follows all of them.
+    assert.equal(snapshot(STATE_DIR), stateBefore, 'backend/.wrangler/state must stay untouched');
   });
 
   it('source seed leaves household_members empty and migrations at the file count', () => {
@@ -180,9 +194,9 @@ describe('d1-restore.mjs', { timeout: 600000 }, () => {
     assert.ok(sourceCounts.users > 0);
   });
 
-  it('1: round trip with matching counts and exact stdout contract', () => {
+  it('1: round trip with matching counts and exact stdout contract', async () => {
     const dir = path.join(mkroot('b1'), 'db');
-    const res = restore([
+    const res = await restore([
       dumpPath,
       '--persist-to',
       dir,
@@ -198,49 +212,54 @@ describe('d1-restore.mjs', { timeout: 600000 }, () => {
     assert.equal(res.lines.length - 1, Object.keys(sourceCounts).length, 'one line per user table');
     assert.ok(!res.lines.some((l) => /^(sqlite_|_cf_)/.test(l)));
     assert.equal(printed.household_members, 0);
-    assert.deepEqual(countsOf(['--persist-to', dir]), sourceCounts);
+    assert.deepEqual(await countsOf(['--persist-to', dir]), sourceCounts);
   });
 
-  it('2: trigger present after restore', () => {
+  it('2: trigger present after restore', async () => {
     const dir = path.join(mkroot('b2'), 'db');
-    const res = restore([dumpPath, '--persist-to', dir]);
+    const res = await restore([dumpPath, '--persist-to', dir]);
     assert.equal(res.status, 0, res.stderr);
-    const rows = queryRows(['--persist-to', dir], "SELECT name FROM sqlite_master WHERE type='trigger'");
+    const rows = await queryRows(
+      ['--persist-to', dir],
+      "SELECT name FROM sqlite_master WHERE type='trigger'",
+    );
     assert.deepEqual(
       rows.map((r) => r.name),
       [TRIGGER],
     );
   });
 
-  it('3: missing file exits non-zero with the reason', () => {
-    const res = restore([path.join(work, 'nope.sql')]);
+  it('3: missing file exits non-zero with the reason', async () => {
+    const res = await restore([path.join(work, 'nope.sql')]);
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, /nope\.sql/);
     assert.match(res.stderr, /not found|missing|no such|does not exist/i);
   });
 
-  it('4: wrong passphrase on a .gpg exits non-zero', () => {
+  it('4: wrong passphrase on a .gpg exits non-zero', async () => {
     const gpgPath = path.join(work, 'wrongpass.sql.gpg');
     encrypt(dumpPath, gpgPath);
-    const res = restore([gpgPath], { env: { D1_BACKUP_PASSPHRASE: 'definitely wrong' } });
+    const res = await restore([gpgPath], { env: { D1_BACKUP_PASSPHRASE: 'definitely wrong' } });
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, /decrypt/i);
     assert.deepEqual(plainLeftovers(res.tmp), []);
   });
 
-  it('5: restore onto a non-empty DB fails and changes nothing', () => {
+  it('5: restore onto a non-empty DB fails and changes nothing', async () => {
     const dir = path.join(mkroot('b5'), 'db');
-    const first = restore([dumpPath, '--persist-to', dir]);
+    const first = await restore([dumpPath, '--persist-to', dir]);
     assert.equal(first.status, 0, first.stderr);
-    const before = countsOf(['--persist-to', dir]);
-    const second = restore([dumpPath, '--persist-to', dir]);
+    const before = await countsOf(['--persist-to', dir]);
+    const second = await restore([dumpPath, '--persist-to', dir]);
     assert.notEqual(second.status, 0);
     assert.match(second.stderr, /not empty/i);
-    assert.deepEqual(countsOf(['--persist-to', dir]), before);
+    assert.deepEqual(await countsOf(['--persist-to', dir]), before);
     assert.ok(fs.existsSync(dir), 'caller-supplied dir must not be removed');
+  });
 
+  it('5b: restore onto a migrated but unseeded DB fails and changes nothing', async () => {
     const migrated = path.join(mkroot('b5m'), 'db');
-    wrangler([
+    await wrangler([
       'd1',
       'migrations',
       'apply',
@@ -251,77 +270,77 @@ describe('d1-restore.mjs', { timeout: 600000 }, () => {
       '--persist-to',
       migrated,
     ]);
-    const migratedBefore = countsOf(['--persist-to', migrated]);
-    const third = restore([dumpPath, '--persist-to', migrated]);
+    const migratedBefore = await countsOf(['--persist-to', migrated]);
+    const third = await restore([dumpPath, '--persist-to', migrated]);
     assert.notEqual(third.status, 0);
     assert.match(third.stderr, /not empty/i);
-    assert.deepEqual(countsOf(['--persist-to', migrated]), migratedBefore);
+    assert.deepEqual(await countsOf(['--persist-to', migrated]), migratedBefore);
   });
 
-  it('6: no temp plaintext remains after a failure and after a success', () => {
+  it('6: no temp plaintext remains after a failure and after a success', async () => {
     const gpgPath = path.join(work, 'plain.sql.gpg');
     encrypt(dumpPath, gpgPath);
     const dir = path.join(mkroot('b6'), 'db');
-    const ok = restore([gpgPath, '--persist-to', dir]);
+    const ok = await restore([gpgPath, '--persist-to', dir]);
     assert.equal(ok.status, 0, ok.stderr);
     assert.deepEqual(plainLeftovers(ok.tmp), []);
-    const bad = restore([gpgPath, '--persist-to', dir]);
+    const bad = await restore([gpgPath, '--persist-to', dir]);
     assert.notEqual(bad.status, 0);
     assert.deepEqual(plainLeftovers(bad.tmp), []);
   });
 
-  it('7: default dir is printed first, kept on success and removed on failure', () => {
-    const ok = restore([dumpPath]);
+  it('7: default dir is printed first, kept on success and removed on failure', async () => {
+    const ok = await restore([dumpPath]);
     assert.equal(ok.status, 0, ok.stderr);
     const dir = persistLine(ok);
     assert.ok(fs.existsSync(dir), 'default dir kept on success');
     fs.rmSync(dir, { recursive: true, force: true });
 
-    const bad = restore([dumpPath, '--require-rows', 'no_such_table']);
+    const bad = await restore([dumpPath, '--require-rows', 'no_such_table']);
     assert.notEqual(bad.status, 0);
     const badDir = persistLine(bad);
     assert.ok(!fs.existsSync(badDir), 'default dir removed on failure');
 
-    const missing = restore([path.join(work, 'nope.sql')]);
+    const missing = await restore([path.join(work, 'nope.sql')]);
     assert.notEqual(missing.status, 0);
     assert.ok(!fs.existsSync(persistLine(missing)), 'default dir removed when the file is missing');
   });
 
-  it('8: .gpg encrypted with the contract flags restores via --passphrase-env', () => {
+  it('8: .gpg encrypted with the contract flags restores via --passphrase-env', async () => {
     const gpgPath = path.join(work, 'contract.sql.gpg');
     encrypt(dumpPath, gpgPath);
     const dir = path.join(mkroot('b8'), 'db');
-    const res = restore([gpgPath, '--persist-to', dir, '--passphrase-env', 'MY_PASS'], {
+    const res = await restore([gpgPath, '--persist-to', dir, '--passphrase-env', 'MY_PASS'], {
       env: { MY_PASS: PASSPHRASE, D1_BACKUP_PASSPHRASE: 'unused wrong value' },
     });
     assert.equal(res.status, 0, res.stderr);
     assert.deepEqual(tableLines(res), sourceCounts);
-    assert.deepEqual(countsOf(['--persist-to', dir]), sourceCounts);
+    assert.deepEqual(await countsOf(['--persist-to', dir]), sourceCounts);
   });
 
-  it('9: --require-rows fails on a zero-row or missing table and passes otherwise', () => {
-    const zero = restore([dumpPath, '--require-rows', 'users,household_members']);
+  it('9: --require-rows fails on a zero-row or missing table and passes otherwise', async () => {
+    const zero = await restore([dumpPath, '--require-rows', 'users,household_members']);
     assert.notEqual(zero.status, 0);
     assert.match(zero.stderr, /household_members/);
     assert.ok(!fs.existsSync(persistLine(zero)));
 
-    const missing = restore([dumpPath, '--require-rows', 'users,no_such_table']);
+    const missing = await restore([dumpPath, '--require-rows', 'users,no_such_table']);
     assert.notEqual(missing.status, 0);
     assert.match(missing.stderr, /no_such_table/);
     assert.ok(!fs.existsSync(persistLine(missing)));
 
-    const ok = restore([dumpPath, '--require-rows', 'users,d1_migrations']);
+    const ok = await restore([dumpPath, '--require-rows', 'users,d1_migrations']);
     assert.equal(ok.status, 0, ok.stderr);
     fs.rmSync(persistLine(ok), { recursive: true, force: true });
   });
 
-  it('10: --require-triggers fails when the dump lacks the trigger', () => {
+  it('10: --require-triggers fails when the dump lacks the trigger', async () => {
     const sql = fs.readFileSync(dumpPath, 'utf8');
     const cut = sql.indexOf('CREATE TRIGGER');
     assert.ok(cut > 0);
     const noTrigger = path.join(work, 'no-trigger.sql');
     fs.writeFileSync(noTrigger, sql.slice(0, cut));
-    const res = restore([noTrigger, '--require-triggers', TRIGGER]);
+    const res = await restore([noTrigger, '--require-triggers', TRIGGER]);
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, new RegExp(TRIGGER));
     assert.ok(!fs.existsSync(persistLine(res)));
@@ -431,45 +450,45 @@ describe('d1-restore.mjs', { timeout: 600000 }, () => {
     assert.deepEqual(parsed.triggers, ['real_trg']);
   });
 
-  it('15: a dump with no CREATE TABLE fails and removes the default dir', () => {
+  it('15: a dump with no CREATE TABLE fails and removes the default dir', async () => {
     const empty = path.join(work, 'empty.sql');
     fs.writeFileSync(empty, '-- nothing here\nPRAGMA defer_foreign_keys=TRUE;\n');
-    const res = restore([empty]);
+    const res = await restore([empty]);
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, /no CREATE TABLE/);
     assert.ok(!fs.existsSync(persistLine(res)));
   });
 
-  it('16: unset passphrase env on a .gpg fails with the reason', () => {
+  it('16: unset passphrase env on a .gpg fails with the reason', async () => {
     const gpgPath = path.join(work, 'nopass.sql.gpg');
     encrypt(dumpPath, gpgPath);
-    const res = restore([gpgPath], { env: { D1_BACKUP_PASSPHRASE: '' } });
+    const res = await restore([gpgPath], { env: { D1_BACKUP_PASSPHRASE: '' } });
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, /D1_BACKUP_PASSPHRASE.*unset or empty/);
     assert.deepEqual(plainLeftovers(res.tmp), []);
   });
 
-  it('17: unknown flags, valueless flags and empty require lists exit 2', () => {
+  it('17: unknown flags, valueless flags and empty require lists exit 2', async () => {
     for (const args of [
       [dumpPath, '--bogus', 'x'],
       [dumpPath, '--persist-to'],
       [dumpPath, '--require-rows', ''],
       [dumpPath, '--require-triggers', ' , '],
     ]) {
-      const res = restore(args);
+      const res = await restore(args);
       assert.equal(res.status, 2, `${args.join(' ')}: ${res.stderr}`);
       assert.match(res.stderr, /d1-restore:/);
     }
   });
 
-  it('18: child processes never see the passphrase env vars', () => {
+  it('18: child processes never see the passphrase env vars', async () => {
     const gpgPath = path.join(work, 'envstrip.sql.gpg');
     encrypt(dumpPath, gpgPath);
     const stubDir = mkroot('envstub');
     const envDump = path.join(stubDir, 'env.txt');
     fs.writeFileSync(path.join(stubDir, 'npx'), '#!/bin/sh\nenv > "$STUB_ENV_DUMP"\nexit 1\n');
     fs.chmodSync(path.join(stubDir, 'npx'), 0o755);
-    const res = restore([gpgPath, '--passphrase-env', 'MY_PASS'], {
+    const res = await restore([gpgPath, '--passphrase-env', 'MY_PASS'], {
       env: {
         MY_PASS: PASSPHRASE,
         D1_BACKUP_PASSPHRASE: PASSPHRASE,
@@ -492,9 +511,5 @@ describe('d1-restore.mjs', { timeout: 600000 }, () => {
     assert.ok(!ci.includes('example.com'));
     const local = wranglerFailureMessage('import', 1, stderr, undefined);
     assert.match(local, /rc=1\):\n.*example\.com/);
-  });
-
-  it('leaves backend/.wrangler/state untouched', () => {
-    assert.equal(snapshot(STATE_DIR), stateBefore);
   });
 });
