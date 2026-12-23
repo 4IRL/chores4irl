@@ -48,12 +48,15 @@ jobs:
       # cached instead. The package.json files are in the key so a manifest that
       # disagrees with the lockfile still reaches `npm ci` and fails. The production
       # deploy jobs always run a clean `npm ci`.
+      # `*/node_modules` is where npm nests a workspace's conflicting versions (none today).
       - &restore-deps
         name: Restore node_modules
         id: deps
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: node_modules
+          path: |
+            node_modules
+            */node_modules
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('package-lock.json', 'package.json', '*/package.json') }}
 
       - &install-deps
@@ -67,7 +70,9 @@ jobs:
         if: steps.deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: node_modules
+          path: |
+            node_modules
+            */node_modules
           key: ${{ steps.deps.outputs.cache-primary-key }}
 
       - name: Lint workflows
