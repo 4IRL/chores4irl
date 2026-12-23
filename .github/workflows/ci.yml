@@ -22,6 +22,8 @@ env:
   # account. Telemetry stays off everywhere.
   WRANGLER_SEND_METRICS: false
 
+# The check jobs have no `needs`, so they all run at once. The deploy jobs must
+# therefore list every check job themselves (scripts/ci-workflow.test.mjs enforces it).
 jobs:
   lint:
     name: Lint & format check
@@ -41,8 +43,32 @@ jobs:
         with:
           go-version: '1.26.0'
 
-      - name: Install dependencies
+      # Shared by the check and preview jobs through the YAML anchors. `npm ci` takes
+      # about a minute on a runner even with a warm npm cache, so the installed tree is
+      # cached instead. The package.json files are in the key so a manifest that
+      # disagrees with the lockfile still reaches `npm ci` and fails. The production
+      # deploy jobs always run a clean `npm ci`.
+      - &restore-deps
+        name: Restore node_modules
+        id: deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('package-lock.json', 'package.json', '*/package.json') }}
+
+      - &install-deps
+        name: Install dependencies
+        if: steps.deps.outputs.cache-hit != 'true'
         run: npm ci
+
+      # Saved straight after the install, before any test can write into node_modules.
+      - &save-deps
+        name: Save node_modules
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: ${{ steps.deps.outputs.cache-primary-key }}
 
       - name: Lint workflows
         run: make lint-actions
@@ -69,7 +95,6 @@ jobs:
 
   test-backend:
     name: Backend tests
-    needs: lint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -81,8 +106,9 @@ jobs:
           node-version: '24'
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - *restore-deps
+      - *install-deps
+      - *save-deps
 
       # Seed a fixture .dev.vars (same as the e2e job) BEFORE the tests run.
       # `npm run test:backend` invokes `wrangler types`, which derives the Env
@@ -106,7 +132,6 @@ jobs:
 
   test-frontend:
     name: Frontend tests
-    needs: lint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -118,15 +143,15 @@ jobs:
           node-version: '24'
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - *restore-deps
+      - *install-deps
+      - *save-deps
 
       - name: Run frontend tests
         run: npm run test:frontend
 
   test-e2e:
     name: End-to-end tests
-    needs: [test-backend, test-frontend]
     runs-on: ubuntu-latest
     # A stalled Playwright browser/apt download otherwise hangs until the 6h default.
     timeout-minutes: 20
@@ -140,14 +165,27 @@ jobs:
           node-version: '24'
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - *restore-deps
+      - *install-deps
+      - *save-deps
 
       - name: Set up local dev vars
         run: cp backend/.dev.vars.example backend/.dev.vars
 
+      - name: Read Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-shell-webkit
+
+      # Runs on a cache hit too: it skips browsers already present but still installs
+      # the system packages. --only-shell drops full Chrome, which headless runs never use.
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium webkit
+        run: npx playwright install --with-deps --only-shell chromium webkit
 
       - name: Run e2e tests
         run: npm run test:e2e
@@ -162,7 +200,7 @@ jobs:
 
   deploy-backend:
     name: Deploy backend (Workers)
-    needs: [test-e2e]
+    needs: [lint, test-backend, test-frontend, test-e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # A job-level block replaces the top-level one, so contents is restated.
@@ -239,7 +277,7 @@ jobs:
 
   deploy-frontend:
     name: Deploy frontend (Pages)
-    needs: [test-e2e]
+    needs: [lint, test-backend, test-frontend, test-e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -289,8 +327,9 @@ jobs:
           node-version: '24'
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - *restore-deps
+      - *install-deps
+      - *save-deps
 
       - name: Build frontend
         run: npm run build:frontend

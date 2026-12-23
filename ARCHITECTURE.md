@@ -17,7 +17,7 @@ For _why_ this is cloud-native instead of the local-kiosk model it was seeded fr
 | Auth            | Cloudflare Access (Zero Trust) — JWT in `Cf-Access-Jwt-Assertion` header, verified via JWKS   |
 | Production URL  | https://chores.4irl.app (frontend); `chores.4irl.app/api/*` routes to the Worker              |
 | Package manager | npm workspaces (`backend`, `frontend`), Node 24                                               |
-| CI/CD           | GitHub Actions (`.github/workflows/ci.yml`) — lint → test → e2e → deploy on push to `main`    |
+| CI/CD           | GitHub Actions (`.github/workflows/ci.yml`) — parallel checks → deploy on push to `main`      |
 
 There is **no staging environment**. Two environments only:
 
@@ -611,18 +611,25 @@ through `mockFetch` instead.
 to `main`.
 
 ```
-lint (actionlint via `make lint-actions` + eslint + prettier --check)
-  ├─→ test-backend (vitest, real Miniflare D1)
-  └─→ test-frontend (vitest, jsdom)
-        └─→ test-e2e (playwright, needs both test jobs; 20 min job timeout)
-              ├─→ deploy-backend   (main push only: notifs key exchange, d1 migrations apply, then wrangler deploy + secrets)
-              └─→ deploy-frontend  (main push only: wrangler pages deploy)
+lint          (actionlint via `make lint-actions` + eslint + prettier --check + scripts tests) ─┐
+test-backend  (vitest, real Miniflare D1)                                                      ─┤
+test-frontend (vitest, jsdom)                                                                  ─┤
+test-e2e      (playwright; 20 min job timeout)                                                 ─┤
+                                                                                                ├─→ deploy-backend   (main push only: notifs key exchange, d1 migrations apply, then wrangler deploy + secrets)
+                                                                                                └─→ deploy-frontend  (main push only: wrangler pages deploy)
 
 lint + test-frontend ──→ deploy-preview  (PR only, not dependabot[bot]: pages deploy --branch=<head>, comments URL on PR)
 ```
 
+- The four check jobs have no `needs`, so they run at once and a PR takes as long as its slowest job. Both
+  production deploy jobs therefore list all four in `needs`; `ci-workflow.test.mjs` fails if a check job is
+  missing there.
+- The check and preview jobs restore an installed `node_modules` from the Actions cache (keyed on the
+  lockfile and the `package.json` files) and run `npm ci` only on a miss; the steps are shared through YAML
+  anchors defined in the `lint` job. The production deploy jobs always run a clean `npm ci`. `test-e2e` also
+  caches the Playwright browsers, keyed on the Playwright version.
 - `deploy-backend`/`deploy-frontend` only run on a **push to `main`** (i.e. after a PR merges), and only
-  after `test-e2e` passes — that's the full gate for a production release.
+  after all four check jobs pass — that's the full gate for a production release.
 - `deploy-preview` runs on **every PR except Dependabot's**, gated by the cheaper `lint` + `test-frontend`
   jobs only (not the full e2e suite) — it's not production, so it doesn't need production's bar, and this
   keeps the preview link showing up quickly for reviewers. It is skipped when `github.actor` is

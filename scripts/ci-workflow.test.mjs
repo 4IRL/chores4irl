@@ -195,6 +195,35 @@ describe('ci.yml deploy-backend migrations', () => {
   });
 });
 
+describe('ci.yml job graph', () => {
+  const DEPLOY_JOBS = ['deploy-backend', 'deploy-frontend', 'deploy-preview'];
+  const checkJobs = Object.keys(workflow.jobs).filter((name) => !DEPLOY_JOBS.includes(name));
+
+  it('runs every check job without waiting on another', () => {
+    assert.ok(checkJobs.length >= 4, checkJobs.join(', '));
+    for (const name of checkJobs) assert.equal(workflow.jobs[name].needs, undefined, `${name} has needs`);
+  });
+
+  it('gates both production deploys on every check job', () => {
+    for (const name of ['deploy-backend', 'deploy-frontend']) {
+      assert.deepEqual([...workflow.jobs[name].needs].sort(), [...checkJobs].sort(), name);
+    }
+  });
+
+  it('installs production deploy dependencies with a clean npm ci', () => {
+    for (const name of ['deploy-backend', 'deploy-frontend']) {
+      const { steps } = workflow.jobs[name];
+      const install = steps.find((step) => step.name === 'Install dependencies');
+      assert.equal(install?.run, 'npm ci', name);
+      assert.equal(install.if, undefined, name);
+      assert.ok(
+        !steps.some((step) => /^actions\/cache/.test(String(step.uses ?? ''))),
+        `${name} uses a cache`,
+      );
+    }
+  });
+});
+
 describe('ci.yml lint job steps', () => {
   const lintSteps = workflow.jobs.lint.steps;
   const lintIndex = (name) => lintSteps.findIndex((step) => step.name === name);
