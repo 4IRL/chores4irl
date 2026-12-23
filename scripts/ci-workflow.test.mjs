@@ -224,6 +224,17 @@ describe('ci.yml job graph', () => {
   });
 });
 
+describe('ci.yml e2e job image', () => {
+  it('pins the Playwright image to the installed @playwright/test version and a digest', () => {
+    const rootPackage = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+    const version = rootPackage.devDependencies['@playwright/test'];
+    const image = String(workflow.jobs['test-e2e'].container?.image);
+    const match = image.match(/^mcr\.microsoft\.com\/playwright:v([\d.]+)-[a-z]+@sha256:[0-9a-f]{64}$/);
+    assert.ok(match, `unexpected e2e image ${image}`);
+    assert.equal(match[1], version, 'bump the e2e image tag and digest together with @playwright/test');
+  });
+});
+
 describe('ci.yml lint job steps', () => {
   const lintSteps = workflow.jobs.lint.steps;
   const lintIndex = (name) => lintSteps.findIndex((step) => step.name === name);
