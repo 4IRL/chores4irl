@@ -97,12 +97,14 @@ describe('computeChoreStages', () => {
 
   it('gives the first instant of a date whose midnight is skipped (Santiago)', () => {
     const s = stagesIso('2027-09-03T15:00:00Z', 2, 'America/Santiago');
+    expect(s?.dueSoon).toBe('2027-09-05T04:00:00.000Z');
     expect(s?.due).toBe('2027-09-05T04:00:00.000Z');
     expect(s?.overdue).toBe('2027-09-06T03:00:00.000Z');
   });
 
   it('gives the earlier of two midnights (Havana)', () => {
     const s = stagesIso('2027-11-05T15:00:00Z', 2, 'America/Havana');
+    expect(s?.dueSoon).toBe('2027-11-07T04:00:00.000Z');
     expect(s?.due).toBe('2027-11-07T04:00:00.000Z');
     expect(s?.overdue).toBe('2027-11-08T05:00:00.000Z');
   });
@@ -164,6 +166,55 @@ describe('computeChoreStages', () => {
       expect(stagesIso(d, 8, 'UTC')).toBeNull();
     },
   );
+
+  it.each([
+    ['an invalid Date', new Date(NaN)],
+    ['null', null],
+    ['undefined', undefined],
+    ['a year above 9999', '+010000-01-01T00:00:00Z'],
+  ])('returns null for a completion of %s', (_label, completed) => {
+    expect(
+      computeChoreStages({ dateLastCompleted: completed as unknown as string, frequency: 8 }, 'UTC'),
+    ).toBeNull();
+  });
+
+  it('returns null for an undefined time zone', () => {
+    expect(
+      computeChoreStages({ dateLastCompleted: DONE, frequency: 8 }, undefined as unknown as string),
+    ).toBeNull();
+  });
+
+  it('accepts a completion in year 1000', () => {
+    expect(stagesIso('1000-01-01T12:00:00Z', 8, 'UTC')).toEqual({
+      dueSoon: '1000-01-06T00:00:00.000Z',
+      due: '1000-01-09T00:00:00.000Z',
+      overdue: '1000-01-10T00:00:00.000Z',
+    });
+  });
+
+  it('accepts a completion in year 9999', () => {
+    expect(stagesIso('9999-12-01T12:00:00Z', 8, 'UTC')).toEqual({
+      dueSoon: '9999-12-06T00:00:00.000Z',
+      due: '9999-12-09T00:00:00.000Z',
+      overdue: '9999-12-10T00:00:00.000Z',
+    });
+  });
+
+  it('handles frequency 0.5', () => {
+    expect(stagesIso(DONE, 0.5, 'UTC')).toEqual({
+      dueSoon: '2027-01-11T00:00:00.000Z',
+      due: null,
+      overdue: '2027-01-11T00:00:00.000Z',
+    });
+  });
+
+  it('handles frequency 1.5', () => {
+    expect(stagesIso(DONE, 1.5, 'UTC')).toEqual({
+      dueSoon: '2027-01-11T00:00:00.000Z',
+      due: null,
+      overdue: '2027-01-12T00:00:00.000Z',
+    });
+  });
 
   it('gives a null due and the right stages for a non-integer frequency', () => {
     expect(stagesIso(DONE, 2.5, 'UTC')).toEqual({

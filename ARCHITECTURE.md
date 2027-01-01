@@ -720,7 +720,7 @@ and the timer bar uses the same function and the same `daysSinceInZone` helper, 
 - **Server copy.** `backend/src/chore-due.ts` (`computeChoreStages`) turns a chore and its household time
   zone into the instants at which the chore turns due soon, due and overdue (household-local starts of
   day). It must follow the client rule above (`classifyStatus` and `daysSinceInZone`); a parity test
-  (Step 2 of the due-math plan) enforces that. It returns `null` for never-due chores and bad data, and
+  (`frontend/src/utils/choreDueParity.test.ts`) enforces that. It returns `null` for never-due chores and bad data, and
   its caller must log a `null` for a positive finite frequency.
 - **Tuning.** Constants live in `frontend/src/assets/constants.ts` (`SORT_FOLD`, `SORT_BASE_QUOTA`,
   `SORT_PRESSURE_THRESHOLD`, `SORT_URGENCY_MULTIPLIER`). They are first guesses, to be tuned on real data.

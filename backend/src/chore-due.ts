@@ -1,5 +1,7 @@
 import { fromZonedTime } from 'date-fns-tz';
 
+// Also compiled under the frontend tsconfig by frontend/src/utils/choreDueParity.test.ts: keep it free of Worker-only types.
+
 /**
  * The instants at which a chore enters each stage, as the app's bars classify it.
  * `due` is null when the frequency is not a whole number (no day has daysSince === frequency).

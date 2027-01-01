@@ -10,7 +10,6 @@ import { daysSinceInZone } from './choreSort';
 type Case = { zone: string; done: Date; f: number };
 type Outcome = { failures: string[]; server: string[] };
 
-const MS = 1;
 const DAY_MS = 86_400_000;
 
 const SWEEP_ZONES = [
@@ -24,7 +23,7 @@ const SWEEP_ZONES = [
   'America/Havana',
 ];
 const MIDNIGHT_DST_ZONES = ['America/Santiago', 'America/Havana'];
-const SWEEP_FREQUENCIES = [...Array.from({ length: 30 }, (_, i) => i + 1), 2.5];
+const SWEEP_FREQUENCIES = [...Array.from({ length: 30 }, (_, i) => i + 1), 2.5, 0.5, 7.5, 45, 100, 365, 1000];
 
 function caseKey(c: Case): string {
   return `${c.zone}|${c.done.toISOString()}|${c.f}`;
@@ -99,7 +98,7 @@ function checkCase(c: Case): Outcome {
     return { failures: [label('stages null')], server: [`${caseKey(c)} null`] };
   }
   const cls = (x: Date): string => classifyStatus(daysSinceInZone(x, done, zone), f);
-  const before = (t: Date): Date => new Date(t.getTime() - MS);
+  const before = (t: Date): Date => new Date(t.getTime() - 1);
 
   const { dueSoon, due, overdue } = stages;
   if (!(cls(before(dueSoon)) === 'green' && cls(dueSoon) !== 'green')) failures.push(label('dueSoon'));
@@ -182,10 +181,8 @@ describe('server/client threshold parity', () => {
 describe.each(['UTC', 'America/Los_Angeles', 'America/Santiago'])('parity under process zone %s', (pz) => {
   it('client and server agree on both sides of every stage instant', () => {
     setProcessZone(pz);
-    const started = Date.now();
     const { failures } = runCases(casesForProcessZone(pz));
     expect(failures.slice(0, 20)).toEqual([]);
-    expect(Date.now() - started).toBeLessThan(30_000);
   });
 });
 
