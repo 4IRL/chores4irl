@@ -42,6 +42,7 @@ backend/         Hono API — Cloudflare Worker
       household-scope.ts   Resolves verified email -> user -> household membership -> isAdmin
       require-global-admin.ts   Lighter chain for /api/admin/* — no household required
     chores.ts, rooms.ts, households.ts, members.ts, admin-users.ts   Data-access/business-logic layer the routes call into
+    chore-due.ts           Pure server copy of the client due rule: computeChoreStages (due-soon, due, overdue instants)
     access-allowlist.ts    Calls the Cloudflare Access API to auto-grant new members
     bootstrap-admin.ts, seed-mock-chores.ts   Logic behind the one-off scripts in scripts/
     types.ts               Hono AppEnv (Bindings + Variables) shared across the backend
@@ -716,6 +717,11 @@ and the timer bar uses the same function and the same `daysSinceInZone` helper, 
   are appended in array order until the next re-snapshot. A [live refresh](#live-refresh) follows the same
   rules: it never re-sorts a fresh snapshot, and only the stale-to-fresh recovery re-sort applies, as on
   reconnect.
+- **Server copy.** `backend/src/chore-due.ts` (`computeChoreStages`) turns a chore and its household time
+  zone into the instants at which the chore turns due soon, due and overdue (household-local starts of
+  day). It must follow the client rule above (`classifyStatus` and `daysSinceInZone`); a parity test
+  (`frontend/src/utils/choreDueParity.test.ts`) enforces that. It returns `null` for never-due chores and bad data, and
+  its caller must log a `null` for a positive finite frequency.
 - **Tuning.** Constants live in `frontend/src/assets/constants.ts` (`SORT_FOLD`, `SORT_BASE_QUOTA`,
   `SORT_PRESSURE_THRESHOLD`, `SORT_URGENCY_MULTIPLIER`). They are first guesses, to be tuned on real data.
 
