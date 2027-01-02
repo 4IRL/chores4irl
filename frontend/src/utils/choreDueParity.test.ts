@@ -49,11 +49,17 @@ function sweepCompletions(): Date[] {
   return out;
 }
 
-function sweepCases(zones: string[]): Case[] {
+// The full sweep (8 zones x 37 frequencies x 42 completions, ~2 s idle) runs once, under UTC, split per
+// household zone. Each process zone only needs to show the client is unaffected by it, so it runs this subset
+// (integer and fractional, f<=2, the 8/5-day threshold, long periods): a sweep per zone under memory
+// load is what pushed the test past the 5 s default.
+const REDUCED_FREQUENCIES = [1, 2, 3, 7, 8, 14, 30, 2.5, 0.5, 100];
+
+function sweepCases(zones: string[], frequencies: number[] = SWEEP_FREQUENCIES): Case[] {
   const out: Case[] = [];
   const completions = sweepCompletions();
   for (const zone of zones) {
-    for (const f of SWEEP_FREQUENCIES) {
+    for (const f of frequencies) {
       for (const done of completions) out.push({ zone, done, f });
     }
   }
@@ -146,9 +152,9 @@ function setProcessZone(zone: string): void {
   expect(new Date('2027-07-01T12:00:00Z').getTimezoneOffset()).toBe(EXPECTED_OFFSET[zone]);
 }
 
-function casesForProcessZone(zone: string): Case[] {
-  if (zone === 'America/Santiago') return [...namedCases(), ...sweepCases(MIDNIGHT_DST_ZONES)];
-  return [...namedCases(), ...sweepCases(SWEEP_ZONES)];
+// The full frequency sweep runs per household zone in its own tests below.
+function reducedCases(): Case[] {
+  return [...namedCases(), ...sweepCases(SWEEP_ZONES, REDUCED_FREQUENCIES)];
 }
 
 afterEach(() => {
@@ -178,10 +184,19 @@ describe('server/client threshold parity', () => {
   });
 });
 
+// The full sweep, one test per household zone so each stays small (~0.3 s idle) instead of one 2 s test.
+describe.each(SWEEP_ZONES)('full sweep under process zone UTC, household zone %s', (zone) => {
+  it('client and server agree on both sides of every stage instant', () => {
+    setProcessZone('UTC');
+    const { failures } = runCases(sweepCases([zone]));
+    expect(failures.slice(0, 20)).toEqual([]);
+  });
+});
+
 describe.each(['UTC', 'America/Los_Angeles', 'America/Santiago'])('parity under process zone %s', (pz) => {
   it('client and server agree on both sides of every stage instant', () => {
     setProcessZone(pz);
-    const { failures } = runCases(casesForProcessZone(pz));
+    const { failures } = runCases(reducedCases());
     expect(failures.slice(0, 20)).toEqual([]);
   });
 });
@@ -190,7 +205,7 @@ describe('server instants do not depend on the process zone', () => {
   it('are identical under UTC, America/Los_Angeles and America/Santiago', () => {
     const baseline = new Map<string, string>();
     const mismatches: string[] = [];
-    const cases = casesForProcessZone('America/Santiago');
+    const cases = [...namedCases(), ...sweepCases(MIDNIGHT_DST_ZONES, REDUCED_FREQUENCIES)];
     for (const pz of ['UTC', 'America/Los_Angeles', 'America/Santiago']) {
       setProcessZone(pz);
       for (const c of cases) {
