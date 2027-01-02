@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useState } from 'react';
 import type { ApiResponse, HouseholdListItem } from '@customTypes/SharedTypes';
 import FormField from '../form/FormField';
+import LinkWaitingNotice from '../common/LinkWaitingNotice';
 import TimezoneSelect from '../form/TimezoneSelect';
 import HouseholdSearchSelect, { type HouseholdSelection } from '../form/HouseholdSearchSelect';
 import { apiFetch } from '../../utils/api';
@@ -63,6 +64,7 @@ export default function AddUserModal({ onSubmit, onCancel }: AddUserModalProps) 
         <h3 id="add-user-modal-title" className="text-white font-semibold text-lg mb-4">
           Add User
         </h3>
+        <LinkWaitingNotice />
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <HouseholdSearchSelect
             id="add-user-household"

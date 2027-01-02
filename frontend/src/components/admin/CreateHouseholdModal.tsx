@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useState } from 'react';
 import FormField from '../form/FormField';
+import LinkWaitingNotice from '../common/LinkWaitingNotice';
 import TimezoneSelect from '../form/TimezoneSelect';
 
 export type CreateHouseholdInput = {
@@ -44,6 +45,7 @@ export default function CreateHouseholdModal({ onSubmit, onCancel, error }: Crea
         <h3 id="create-household-modal-title" className="text-white font-semibold text-lg mb-4">
           Create Household
         </h3>
+        <LinkWaitingNotice />
         {error && <p className="text-red-400 text-sm mb-3">{error}</p>}
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <FormField name="name" label="Name" value={name} onChange={(_, value) => setName(value)} required />

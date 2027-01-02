@@ -3,6 +3,7 @@ import type { Chore, Room } from '@customTypes/SharedTypes';
 import { formatFormDate, parseFormDate } from '@utils/formDate';
 import { useMidnightClock } from '../../hooks/useMidnightClock';
 import FormField from './FormField';
+import LinkWaitingNotice from '../common/LinkWaitingNotice';
 
 type FormState = {
   name: string;
@@ -103,6 +104,7 @@ export default function ChoreForm({
       <h3 className="text-white font-semibold text-lg mb-4">
         {mode === 'edit' ? 'Edit Chore' : 'Add New Chore'}
       </h3>
+      <LinkWaitingNotice />
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>

@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import LinkWaitingNotice from './LinkWaitingNotice';
 
 type ConfirmDialogProps = {
   message: string;
@@ -34,6 +35,7 @@ export default function ConfirmDialog({
         <p id="confirm-dialog-message" className="text-white text-base mb-6">
           {message}
         </p>
+        <LinkWaitingNotice />
         <div className="flex justify-end gap-3">
           <button
             type="button"
