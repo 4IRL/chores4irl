@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event';
 import ChoresView from './ChoresView';
 import { clickRowAction } from '../../test/rowActions';
 import { createOutbox as createOutboxBase } from '../../outbox/outbox';
+import { setCurrentHouseholdId } from '../../utils/api';
+import { pendingLinkStore } from '../../links/pendingLink';
 import { writeChoresCache, readChoresCache, clearChoresCache } from '../../cache/choresCache';
 import { getDeviceTimezone } from '@utils/deviceTimezone';
 import { orderChores } from '@utils/choreSort';
@@ -102,6 +104,10 @@ function stubLocationAssign() {
 // entry from an earlier test is not re-flushed (with a stale fetch stub) by a later 'online' event.
 const createdOutboxes: ReturnType<typeof createOutboxBase>[] = [];
 
+beforeEach(() => {
+  setCurrentHouseholdId(1);
+});
+
 function createOutbox(fetchImpl?: typeof fetch) {
   const created = createOutboxBase(fetchImpl);
   createdOutboxes.push(created);
@@ -114,6 +120,7 @@ afterEach(async () => {
   vi.useRealTimers();
   cleanup();
   localStorage.clear();
+  pendingLinkStore.reset();
   await clearChoresCache();
 });
 
@@ -544,6 +551,7 @@ describe('ChoresView', () => {
     );
     const testOutbox = createOutbox(vi.fn());
     testOutbox.append({
+      householdId: 1,
       type: 'create',
       tempId: -123,
       payload: {
@@ -837,6 +845,34 @@ describe('ChoresView', () => {
       await waitFor(() => expect(location.assign).toHaveBeenCalledWith('/'));
       expect(unregister).toHaveBeenCalled();
       expect(cacheDelete).toHaveBeenCalledWith('workbox-precache-v1');
+    } finally {
+      location.restore();
+    }
+  });
+
+  it('navigates Retry to the pending link instead of / when a link is pending', async () => {
+    await writeChoresCache(mockChores);
+    const location = stubLocationAssign();
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => unauthorizedResponse()),
+    );
+    pendingLinkStore.capture({ householdId: 3, choreId: 7 });
+
+    try {
+      render(
+        <ChoresView
+          householdTimezone="UTC"
+          rooms={mockRooms}
+          swipeStyle="ios"
+          onSwipeStyleChange={vi.fn()}
+        />,
+      );
+      await waitFor(() => expect(screen.getByTestId('status-banner-action')).toBeInTheDocument());
+
+      await user.click(screen.getByTestId('status-banner-action'));
+      await waitFor(() => expect(location.assign).toHaveBeenCalledWith('/?household=3&chore=7'));
     } finally {
       location.restore();
     }
@@ -1624,7 +1660,7 @@ describe('ChoresView feedback toast', () => {
     });
     const serverChore = { ...mockChores[0], id: 7, name: 'Windows', version: 1 };
     const testOutbox = createOutbox(vi.fn(() => errorResponse(400, 'bad')));
-    testOutbox.append({ type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
     stubListFetch(
       (n) => jsonResponse({ success: true, data: n === 1 ? mockChores : [...mockChores, serverChore] }),
       (url, method) => (url === '/api/chores' && method === 'POST' ? postPending : undefined),
@@ -1689,7 +1725,7 @@ const okList = () => jsonResponse({ success: true, data: mockChores });
 describe('ChoresView offline flush results', () => {
   it('shows the refresh error toast and drops a temp-id create seeded before mount when it is answered 400', async () => {
     const testOutbox = createOutbox(vi.fn(() => errorResponse(400, 'bad')));
-    testOutbox.append({ type: 'create', tempId: -5, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'create', tempId: -5, payload: createPayload() });
     const { getCount } = stubListFetch(okList);
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Windows')).toBeInTheDocument());
@@ -1705,7 +1741,7 @@ describe('ChoresView offline flush results', () => {
 
   it('shows the retry toast, keeps the entry, does not refetch and keeps a queued create on a 500', async () => {
     const testOutbox = createOutbox(vi.fn(() => errorResponse(500, 'boom')));
-    testOutbox.append({ type: 'create', tempId: -5, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'create', tempId: -5, payload: createPayload() });
     const { getCount } = stubListFetch(okList);
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Windows')).toBeInTheDocument());
@@ -1727,6 +1763,7 @@ describe('ChoresView offline flush results', () => {
     async (status) => {
       const testOutbox = createOutbox(vi.fn(() => errorResponse(status, 'later')));
       testOutbox.append({
+        householdId: 1,
         type: 'complete',
         choreId: 1,
         payload: { dateLastCompleted: '2026-07-01T00:00:00.000Z' },
@@ -1752,9 +1789,26 @@ describe('ChoresView offline flush results', () => {
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
     act(() => {
-      testOutbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
-      testOutbox.append({ type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
-      testOutbox.append({ type: 'create', tempId: -9, payload: { ...createPayload(), name: 'Mopping' } });
+      testOutbox.append({
+        householdId: 1,
+        type: 'edit',
+        choreId: 1,
+        baseVersion: 1,
+        payload: createPayload(),
+      });
+      testOutbox.append({
+        householdId: 1,
+        type: 'edit',
+        choreId: 2,
+        baseVersion: 1,
+        payload: createPayload(),
+      });
+      testOutbox.append({
+        householdId: 1,
+        type: 'create',
+        tempId: -9,
+        payload: { ...createPayload(), name: 'Mopping' },
+      });
     });
 
     await act(() => testOutbox.flush());
@@ -1777,8 +1831,14 @@ describe('ChoresView offline flush results', () => {
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
     act(() => {
-      testOutbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
-      testOutbox.append({ type: 'create', tempId: -5, payload: createPayload() });
+      testOutbox.append({
+        householdId: 1,
+        type: 'edit',
+        choreId: 1,
+        baseVersion: 1,
+        payload: createPayload(),
+      });
+      testOutbox.append({ householdId: 1, type: 'create', tempId: -5, payload: createPayload() });
     });
 
     await act(() => testOutbox.flush());
@@ -1792,7 +1852,7 @@ describe('ChoresView offline flush results', () => {
 
   it('uses the no-refresh message when the refetch throws', async () => {
     const testOutbox = createOutbox(vi.fn(() => errorResponse(400, 'bad')));
-    testOutbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
     stubListFetch((n) => (n === 1 ? okList() : Promise.reject(new Error('offline'))));
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
@@ -1813,8 +1873,19 @@ describe('ChoresView offline flush results', () => {
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
     act(() => {
-      testOutbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
-      testOutbox.append({ type: 'create', tempId: -9, payload: { ...createPayload(), name: 'Mopping' } });
+      testOutbox.append({
+        householdId: 1,
+        type: 'edit',
+        choreId: 1,
+        baseVersion: 1,
+        payload: createPayload(),
+      });
+      testOutbox.append({
+        householdId: 1,
+        type: 'create',
+        tempId: -9,
+        payload: { ...createPayload(), name: 'Mopping' },
+      });
     });
 
     await act(() => testOutbox.flush());
@@ -1825,7 +1896,7 @@ describe('ChoresView offline flush results', () => {
 
   it('shows the refresh error toast for a 409', async () => {
     const testOutbox = createOutbox(vi.fn(() => errorResponse(409, 'changed')));
-    testOutbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
     const { getCount } = stubListFetch(okList);
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
@@ -1838,7 +1909,7 @@ describe('ChoresView offline flush results', () => {
 
   it('counts an edit answered 404 as dropped and refreshes', async () => {
     const testOutbox = createOutbox(vi.fn(() => errorResponse(404, 'gone')));
-    testOutbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
     const { getCount } = stubListFetch(okList);
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
@@ -1859,11 +1930,12 @@ describe('ChoresView offline flush results', () => {
     );
     const testOutbox = createOutbox(outboxFetch as unknown as typeof fetch);
     testOutbox.append({
+      householdId: 1,
       type: 'complete',
       choreId: 1,
       payload: { dateLastCompleted: '2026-07-01T00:00:00.000Z' },
     });
-    testOutbox.append({ type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
     stubListFetch(okList);
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
@@ -1880,8 +1952,8 @@ describe('ChoresView offline flush results', () => {
       url === '/api/chores/1' ? errorResponse(400, 'bad') : errorResponse(500, 'boom'),
     );
     const testOutbox = createOutbox(outboxFetch as unknown as typeof fetch);
-    testOutbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
-    testOutbox.append({ type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
     const { getCount } = stubListFetch(okList);
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
@@ -1903,8 +1975,8 @@ describe('ChoresView offline flush results', () => {
       url === '/api/chores/1' ? errorResponse(400, 'bad') : errorResponse(500, 'boom'),
     );
     const testOutbox = createOutbox(outboxFetch as unknown as typeof fetch);
-    testOutbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
-    testOutbox.append({ type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
     stubListFetch((n) => (n === 1 ? okList() : errorResponse(500, 'down')));
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
@@ -1938,7 +2010,7 @@ describe('ChoresView offline flush results', () => {
 
   it('does not remove a queued temp-id chore locally when its complete is answered 404', async () => {
     const testOutbox = createOutbox(vi.fn(() => new Promise<Response>(() => {})));
-    testOutbox.append({ type: 'create', tempId: -5, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'create', tempId: -5, payload: createPayload() });
     const user = userEvent.setup();
     stubMutationFetch((url) =>
       url === '/api/chores/-5/complete' ? errorResponse(404, 'Not found') : undefined,
@@ -1956,7 +2028,7 @@ describe('ChoresView offline flush results', () => {
 
   it('shows no toast for dropped-not-found or a network throw', async () => {
     const notFound = createOutbox(vi.fn(() => errorResponse(404, 'gone')));
-    notFound.append({ type: 'delete', choreId: 1 });
+    notFound.append({ householdId: 1, type: 'delete', choreId: 1 });
     stubListFetch(okList);
     renderView(notFound);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
@@ -1966,7 +2038,7 @@ describe('ChoresView offline flush results', () => {
     localStorage.clear();
 
     const throwing = createOutbox(vi.fn(() => Promise.reject(new Error('offline'))));
-    throwing.append({ type: 'delete', choreId: 1 });
+    throwing.append({ householdId: 1, type: 'delete', choreId: 1 });
     stubListFetch(okList);
     renderView(throwing);
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
@@ -1980,11 +2052,13 @@ describe('ChoresView offline flush results', () => {
     );
     const testOutbox = createOutbox(outboxFetch as unknown as typeof fetch);
     testOutbox.append({
+      householdId: 1,
       type: 'complete',
       choreId: 1,
       payload: { dateLastCompleted: '2026-07-01T00:00:00.000Z' },
     });
     testOutbox.append({
+      householdId: 1,
       type: 'complete',
       choreId: 2,
       payload: { dateLastCompleted: '2026-07-01T00:00:00.000Z' },
@@ -2010,6 +2084,7 @@ describe('ChoresView offline flush results', () => {
     );
     const testOutbox = createOutbox(outboxFetch as unknown as typeof fetch);
     testOutbox.append({
+      householdId: 1,
       type: 'complete',
       choreId: 1,
       payload: { dateLastCompleted: '2026-07-01T00:00:00.000Z' },
@@ -2032,7 +2107,7 @@ describe('ChoresView offline flush results', () => {
 
   it('does not resurrect a rejected temp-id create on a later online event', async () => {
     const testOutbox = createOutbox(vi.fn(() => errorResponse(400, 'bad')));
-    testOutbox.append({ type: 'create', tempId: -5, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'create', tempId: -5, payload: createPayload() });
     const { getCount } = stubListFetch(okList);
     renderView(testOutbox);
     await waitFor(() => expect(screen.getByText('Windows')).toBeInTheDocument());
@@ -2056,7 +2131,7 @@ describe('ChoresView offline flush results', () => {
   it('keeps a queued create visible after discarding a conflict and leaves isStale unchanged', async () => {
     const user = userEvent.setup();
     const testOutbox = createOutbox(vi.fn());
-    testOutbox.append({ type: 'create', tempId: -5, payload: createPayload() });
+    testOutbox.append({ householdId: 1, type: 'create', tempId: -5, payload: createPayload() });
     stubListFetch(okList, (url, method) =>
       url === '/api/chores/1' && method === 'PUT' ? errorResponse(409, 'changed') : undefined,
     );
@@ -2090,7 +2165,13 @@ describe('ChoresView offline flush results', () => {
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     expect(await screen.findByText('This chore was changed elsewhere.')).toBeInTheDocument();
     act(() => {
-      testOutbox.append({ type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
+      testOutbox.append({
+        householdId: 1,
+        type: 'edit',
+        choreId: 2,
+        baseVersion: 1,
+        payload: createPayload(),
+      });
     });
     await act(() => testOutbox.flush());
 
@@ -2109,7 +2190,13 @@ describe('ChoresView offline flush results', () => {
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeInTheDocument();
 
     act(() => {
-      testOutbox.append({ type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
+      testOutbox.append({
+        householdId: 1,
+        type: 'edit',
+        choreId: 2,
+        baseVersion: 1,
+        payload: createPayload(),
+      });
     });
     await act(() => testOutbox.flush());
     await screen.findByTestId('feedback-toast');
@@ -2117,7 +2204,13 @@ describe('ChoresView offline flush results', () => {
 
     listed = [mockChores[1]];
     act(() => {
-      testOutbox.append({ type: 'edit', choreId: 2, baseVersion: 1, payload: createPayload() });
+      testOutbox.append({
+        householdId: 1,
+        type: 'edit',
+        choreId: 2,
+        baseVersion: 1,
+        payload: createPayload(),
+      });
     });
     await act(() => testOutbox.flush());
 
@@ -2232,6 +2325,7 @@ describe('ChoresView stable row order', () => {
     );
     const testOutbox = createOutbox(outboxFetch as unknown as typeof fetch);
     testOutbox.append({
+      householdId: 1,
       type: 'create',
       tempId: -123,
       payload: {
@@ -2310,14 +2404,26 @@ describe('ChoresView stable row order', () => {
     await waitFor(() => expect(names()).toEqual(BEFORE));
 
     act(() => {
-      testOutbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
+      testOutbox.append({
+        householdId: 1,
+        type: 'edit',
+        choreId: 1,
+        baseVersion: 1,
+        payload: createPayload(),
+      });
     });
     await act(() => testOutbox.flush());
     await waitFor(() => expect(onHouseholdRevoked).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByText('Alpha')).not.toBeInTheDocument());
 
     act(() => {
-      testOutbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: createPayload() });
+      testOutbox.append({
+        householdId: 1,
+        type: 'edit',
+        choreId: 1,
+        baseVersion: 1,
+        payload: createPayload(),
+      });
     });
     await act(() => testOutbox.flush());
 

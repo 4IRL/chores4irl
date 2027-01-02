@@ -15,7 +15,7 @@ function okResponse() {
 
 let live: Outbox[] = [];
 function createOutbox(fetchImpl: typeof fetch): Outbox {
-  const instance = createOutboxReal(fetchImpl);
+  const instance = createOutboxReal(fetchImpl, { getCurrentHouseholdId: () => 1 });
   live.push(instance);
   return instance;
 }
@@ -36,7 +36,7 @@ describe('flushing state', () => {
   it('is false at rest and true while a gated flush is pending', async () => {
     const gate = deferred<Response>();
     const outbox = createOutbox(vi.fn(() => gate.promise) as unknown as typeof fetch);
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
 
     expect(outbox.isFlushing()).toBe(false);
     const flushing = outbox.flush();
@@ -52,7 +52,7 @@ describe('flushing state', () => {
     let call = 0;
     const fetchImpl = vi.fn(() => gates[call++].promise);
     const outbox = createOutbox(fetchImpl as unknown as typeof fetch);
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
 
     const first = outbox.flush();
     const second = outbox.flush();
@@ -70,7 +70,7 @@ describe('flushing state', () => {
   it('returns to false and notifies when a results listener throws', async () => {
     const gate = deferred<Response>();
     const outbox = createOutbox(vi.fn(() => gate.promise) as unknown as typeof fetch);
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
     outbox.subscribeResults(() => {
       throw new Error('listener failed');
     });
@@ -87,7 +87,7 @@ describe('flushing state', () => {
 
   it('returns to false when a flushing listener throws on the rising edge', async () => {
     const outbox = createOutbox(vi.fn(() => Promise.resolve(okResponse())) as unknown as typeof fetch);
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
     outbox.subscribeFlushing(() => {
       if (outbox.isFlushing()) throw new Error('rising edge failed');
     });
@@ -100,9 +100,9 @@ describe('flushing state', () => {
   it('notifies once on each edge and not per entry', async () => {
     const fetchImpl = vi.fn(() => Promise.resolve(okResponse()));
     const outbox = createOutbox(fetchImpl as unknown as typeof fetch);
-    outbox.append({ type: 'delete', choreId: 1 });
-    outbox.append({ type: 'delete', choreId: 2 });
-    outbox.append({ type: 'delete', choreId: 3 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 2 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 3 });
     const observed: boolean[] = [];
     outbox.subscribeFlushing(() => observed.push(outbox.isFlushing()));
 
@@ -114,7 +114,7 @@ describe('flushing state', () => {
 
   it('fires the true-to-false notification after the results listeners', async () => {
     const outbox = createOutbox(vi.fn(() => Promise.resolve(okResponse())) as unknown as typeof fetch);
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
     const order: string[] = [];
     outbox.subscribeResults(() => order.push('results'));
     outbox.subscribeFlushing(() => order.push(outbox.isFlushing() ? 'start' : 'end'));
@@ -126,7 +126,7 @@ describe('flushing state', () => {
 
   it('stops notifying after unsubscribe', async () => {
     const outbox = createOutbox(vi.fn(() => Promise.resolve(okResponse())) as unknown as typeof fetch);
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
     const listener = vi.fn();
     const unsubscribe = outbox.subscribeFlushing(listener);
     unsubscribe();

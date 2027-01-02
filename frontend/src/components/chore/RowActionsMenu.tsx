@@ -7,6 +7,8 @@ type RowActionsMenuProps = {
   onEdit?: () => void;
   onDelete: () => void;
   disabled?: boolean;
+  /** Changing this value closes an open menu (a chore link closes it before scrolling). */
+  closeSignal?: number;
 };
 
 type MenuItem = {
@@ -23,7 +25,12 @@ const MENU_HEIGHT_ESTIMATE = 96;
 // Desktop chore-row "⋮" menu (WAI-ARIA APG menu-button pattern). Clicks stop propagation so the
 // row's bar-click completion never fires; key presses always propagate so document-level
 // shortcuts (undo/redo) still see them.
-export default function RowActionsMenu({ onEdit, onDelete, disabled = false }: RowActionsMenuProps) {
+export default function RowActionsMenu({
+  onEdit,
+  onDelete,
+  disabled = false,
+  closeSignal,
+}: RowActionsMenuProps) {
   const buttonId = useId();
   const menuId = useId();
   const [open, setOpen] = useState(false);
@@ -34,6 +41,11 @@ export default function RowActionsMenu({ onEdit, onDelete, disabled = false }: R
 
   // Derive-during-render reset (React-supported): disabling the button closes an open menu.
   if (disabled && open) setOpen(false);
+  const [seenCloseSignal, setSeenCloseSignal] = useState(closeSignal);
+  if (seenCloseSignal !== closeSignal) {
+    setSeenCloseSignal(closeSignal);
+    if (open) setOpen(false);
+  }
 
   const items: MenuItem[] = [
     ...(onEdit

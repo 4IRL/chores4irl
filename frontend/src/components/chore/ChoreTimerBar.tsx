@@ -25,6 +25,8 @@ type ChoreTimerBarProps = {
   // Reports the delete confirm opening and closing (or unmounting while open),
   // so ChoresView can hold live refresh while it is up.
   onDialogOpenChange?: (open: boolean) => void;
+  // The store's link id: a new value closes an open row menu and a swiped-open row.
+  linkNonce?: number;
 };
 
 // How far the row stays parked once opened — enough room for both circular
@@ -43,6 +45,7 @@ export default function ChoreTimerBar({
   onDelete,
   onEdit,
   onDialogOpenChange,
+  linkNonce,
 }: ChoreTimerBarProps) {
   const daysSince = useMemo(
     () => daysSinceInZone(day, chore.dateLastCompleted, householdTimezone),
@@ -122,6 +125,20 @@ export default function ChoreTimerBar({
     setIsOpen(false);
     animateTo(false);
   }
+
+  // A chore link closes a swiped-open row before it scrolls.
+  const isOpenRef = useRef(isOpen);
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  });
+  const seenLinkNonceRef = useRef(linkNonce);
+  useEffect(() => {
+    if (seenLinkNonceRef.current === linkNonce) return;
+    seenLinkNonceRef.current = linkNonce;
+    if (isOpenRef.current) commitClose();
+    // commitClose only sets state and reads refs; the link id is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkNonce]);
 
   // Android mode has no persistent "open" state — every swipe (committed or
   // abandoned) springs the row straight back to its resting position, since
@@ -471,6 +488,7 @@ export default function ChoreTimerBar({
               onEdit={onEdit ? () => onEdit(chore.id) : undefined}
               onDelete={() => onDelete(chore.id)}
               disabled={isSimulating}
+              closeSignal={linkNonce}
             />
           </div>
         )}
