@@ -1,10 +1,11 @@
 import type { ComponentProps } from 'react';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, waitFor, cleanup, within, act, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ChoresView from './ChoresView';
 import { clickRowAction } from '../../test/rowActions';
 import { createOutbox as createOutboxBase } from '../../outbox/outbox';
+import { setCurrentHouseholdId } from '../../utils/api';
 import { readChoresCache, writeChoresCache, clearChoresCache } from '../../cache/choresCache';
 
 vi.mock('@utils/deviceTimezone', () => ({
@@ -101,6 +102,10 @@ function stubListFetch(list: (n: number) => Promise<Response>, other: MutationHa
 
 // Every outbox registers a window 'online' listener; dispose them after each test.
 const createdOutboxes: ReturnType<typeof createOutboxBase>[] = [];
+
+beforeEach(() => {
+  setCurrentHouseholdId(1);
+});
 
 function createOutbox(fetchImpl?: typeof fetch) {
   const created = createOutboxBase(fetchImpl);
@@ -440,6 +445,7 @@ describe('ChoresView live refresh', () => {
       await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
 
       testOutbox.append({
+        householdId: 1,
         type: 'complete',
         choreId: 1,
         payload: { dateLastCompleted: '2026-07-01T00:00:00.000Z' },

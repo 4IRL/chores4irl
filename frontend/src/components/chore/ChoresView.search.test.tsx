@@ -83,7 +83,7 @@ describe('ChoresView search', () => {
     await userEvent.type(screen.getByLabelText('Search chores'), 'DU');
     expect(screen.getByText('Dust shelves')).toBeInTheDocument();
     expect(screen.queryByText('Vacuum')).not.toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('1 of 2 chores');
+    expect(screen.getByTestId('search-announcer')).toHaveTextContent('1 of 2 chores');
   });
 
   it('shows the no-match state and Show all chores restores the list and focuses the input', async () => {
@@ -95,11 +95,11 @@ describe('ChoresView search', () => {
     expect(screen.queryByTestId('chores-empty-room')).not.toBeInTheDocument();
     expect(screen.queryByText(/No chores yet/)).not.toBeInTheDocument();
     const visible = screen.getByTestId('chores-no-match').querySelector('p') as HTMLElement;
-    expect(screen.getByRole('status').textContent).toBe(visible.textContent);
+    expect(screen.getByTestId('search-announcer').textContent).toBe(visible.textContent);
     expect(visible.textContent).toBe('No chores match “zzz”.');
     // The status node is not inside the list's aria-live container.
     const listContainer = screen.getByTestId('chores-no-match').closest('[aria-live]') as HTMLElement;
-    expect(listContainer.contains(screen.getByRole('status'))).toBe(false);
+    expect(listContainer.contains(screen.getByTestId('search-announcer'))).toBe(false);
     expect(fireEvent.mouseDown(screen.getByLabelText('Search chores'))).toBe(true);
     const showAll = screen.getByRole('button', { name: 'Show all chores' });
     expect(fireEvent.mouseDown(showAll)).toBe(false);
@@ -116,7 +116,7 @@ describe('ChoresView search', () => {
     const msg = screen.getByTestId('chores-no-match').querySelector('p') as HTMLElement;
     expect(msg).toHaveTextContent(/ in this room\.$/);
     expect(msg).toHaveClass('break-words');
-    expect(screen.getByRole('status').textContent).toBe(msg.textContent);
+    expect(screen.getByTestId('search-announcer').textContent).toBe(msg.textContent);
   });
 
   it('treats a whitespace-only query as empty', async () => {
@@ -142,7 +142,7 @@ describe('ChoresView search', () => {
     stubFetch(mockChores);
     renderView();
     await waitFor(() => expect(screen.getByText('Vacuum')).toBeInTheDocument());
-    expect(screen.getByRole('status')).toHaveTextContent('');
+    expect(screen.getByTestId('search-announcer')).toHaveTextContent('');
     await userEvent.type(screen.getByLabelText('Search chores'), 'a');
     expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Clear search' }))).toBe(false);
   });

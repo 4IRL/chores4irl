@@ -20,6 +20,9 @@ import SettingsModal from '../settings/SettingsModal';
 import StatusBanner from '../common/StatusBanner';
 import Toast, { type ToastAction, type ToastState } from '../common/Toast';
 import { useOutbox } from '../../outbox/useOutbox';
+import { linkUrl, pendingLinkStore, stripLinkParams, usePendingLink } from '../../links/pendingLink';
+import LinkAppLine from '../common/LinkAppLine';
+import { trackWrite, useLinkBlockers } from '../../links/LinkBlockers';
 import {
   isPermanentRejection,
   outbox as defaultOutbox,
@@ -29,7 +32,7 @@ import {
   type OutboxEntry,
 } from '../../outbox/outbox';
 import { readChoresCache, writeChoresCache, clearChoresCache } from '../../cache/choresCache';
-import { apiFetch } from '../../utils/api';
+import { apiFetch, getCurrentHouseholdId } from '../../utils/api';
 import { getDeviceTimezone } from '@utils/deviceTimezone';
 import { isModalDialogOpen } from '@utils/openDialog';
 import { prefersReducedMotion } from '@utils/prefersReducedMotion';
@@ -66,7 +69,12 @@ type ChoresViewProps = {
   refreshIntervalMs?: number;
   // Called once per applied live refresh, so rooms another device added reach the tabs and form.
   onRefreshRooms?: () => void;
+  // Called when a chore link finishes, to drop its address parameters through the router.
+  onLinkFinished?: () => void;
 };
+
+// The row a chore link points at. `key` is the link id that rang it.
+type LinkRow = { id: number; ring: boolean; key: number };
 
 // What a `load()` ended with. 'deferred': a refresh result was dropped because a hold was taken
 // meanwhile; 'superseded': a newer connectivity event won.
@@ -97,10 +105,14 @@ function pendingCreateToChore(entry: Extract<OutboxEntry, { type: 'create' }>): 
   };
 }
 
-function mergePendingCreates(chores: ChoreWithVersion[], entries: OutboxEntry[]): ChoreWithVersion[] {
+function mergePendingCreates(
+  chores: ChoreWithVersion[],
+  entries: OutboxEntry[],
+  householdId: number | null,
+): ChoreWithVersion[] {
   const existingIds = new Set(chores.map((c) => c.id));
   const pending = entries
-    .filter((e) => e.type === 'create' && !existingIds.has(e.tempId))
+    .filter((e) => e.type === 'create' && e.householdId === householdId && !existingIds.has(e.tempId))
     .map((e) => pendingCreateToChore(e as Extract<OutboxEntry, { type: 'create' }>));
   return pending.length > 0 ? [...chores, ...pending] : chores;
 }
@@ -115,6 +127,7 @@ function isBannerFocused(): boolean {
 
 type ToastTone = ToastState['tone'];
 
+const UNDO_BLOCK_ID = 'undo-toast';
 const NOT_FOUND_MESSAGE = 'That chore no longer exists.';
 const UNDONE_MESSAGE = 'Undone';
 const UNDO_CONFLICT_MESSAGE = "Can't undo — someone changed it";
@@ -138,9 +151,16 @@ const FLUSH_KEPT_MESSAGE =
 // A flush result is a failure when it is a conflict, or an error that carries an HTTP status
 // (a status-less error is a network throw and is silent). "Dropped" means the outbox removed it.
 function isDroppedFailure(result: FlushResult): boolean {
-  if (result.outcome === 'conflict') return true;
+  if (result.outcome === 'conflict' || result.outcome === 'dropped-not-member') return true;
   return result.outcome === 'error' && result.status !== undefined && isPermanentRejection(result.status);
 }
+
+const DROPPED_MESSAGES = new Set([
+  FLUSH_DROPPED_REFRESHED_MESSAGE,
+  FLUSH_DROPPED_MESSAGE,
+  FLUSH_MIXED_REFRESHED_MESSAGE,
+  FLUSH_MIXED_MESSAGE,
+]);
 
 function isKeptFailure(result: FlushResult): boolean {
   return result.outcome === 'error' && result.status !== undefined && !isPermanentRejection(result.status);
@@ -215,6 +235,10 @@ type MutateOptions<T> = {
   isToastAllowed?: () => boolean;
 };
 
+// `failed`: the write ended with an error toast on screen (a link waiting on it is held until the
+// next tap or key). A conflict (the conflict dialog), a queued offline change and a success are `ok`.
+type MutationOutcome = 'ok' | 'failed';
+
 async function runMutation<T>(
   showToast: (tone: ToastTone, message: string, action?: ToastState['action']) => boolean,
   {
@@ -234,7 +258,7 @@ async function runMutation<T>(
     notFoundMessage,
     isToastAllowed,
   }: MutateOptions<T>,
-) {
+): Promise<MutationOutcome> {
   const toastAllowed = () => isToastAllowed?.() ?? true;
   optimisticApply();
   let res: Response;
@@ -242,22 +266,23 @@ async function runMutation<T>(
     res = await request();
   } catch {
     onNetworkFailure?.();
-    return;
+    return 'ok';
   }
   // With no conflict handler a 409 is an ordinary failure: fall through to rollback + error toast.
   if (res.status === 409 && onConflict) {
     onConflict();
-    return;
+    return 'ok';
   }
   if (res.status === 404 && notFoundAsSuccess) {
     onSuccess(null as T);
     if (toastAllowed()) showToast(successTone ?? 'success', successMessage);
-    return;
+    return 'ok';
   }
   if (res.status === 404 && onNotFound) {
     onNotFound();
-    if (toastAllowed()) showToast('error', notFoundMessage ?? NOT_FOUND_MESSAGE);
-    return;
+    if (!toastAllowed()) return 'ok';
+    showToast('error', notFoundMessage ?? NOT_FOUND_MESSAGE);
+    return 'failed';
   }
   let body: ApiResponse<T> | null;
   try {
@@ -270,10 +295,12 @@ async function runMutation<T>(
     if (toastAllowed() && showToast(successTone ?? 'success', successMessage, successAction)) {
       onToastShown?.();
     }
-    return;
+    return 'ok';
   }
   onRollback();
-  if (toastAllowed()) showToast('error', errorMessage);
+  if (!toastAllowed()) return 'ok';
+  showToast('error', errorMessage);
+  return 'failed';
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -295,6 +322,7 @@ export default function ChoresView({
   onStatusFilterChange,
   refreshIntervalMs = LIVE_REFRESH_INTERVAL_MS,
   onRefreshRooms,
+  onLinkFinished,
 }: ChoresViewProps) {
   const today = useMidnightClock(householdTimezone);
   // Chore due dates/ordering run entirely on the household's clock (not the
@@ -427,7 +455,94 @@ export default function ChoresView({
   const { append } = useOutbox(outboxProp, handleFlushResults);
   const activeOutbox = outboxProp ?? defaultOutbox;
 
+  // A saved lost-membership notice (the flush ran with no list listening): shown once on mount, or
+  // when an Undo/Redo toast ends. It is cleared only after a "couldn't be synced" toast has rendered.
+  const pendingDropNoticeRef = useRef(false);
+  const linkState = usePendingLink();
+  const linkNotice = linkState.notice;
+  const linkBlockers = useLinkBlockers();
+  // While the toast has an Undo or Redo action a household switch by link waits (the hold is the
+  // switch-only one App passes to the resolver); the registration ends with the action or the view.
+  const undoArmed = toast?.action !== undefined;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // Whatever the toast state, a view that goes away never leaves its undo block behind.
+  useEffect(() => () => linkBlockers.setBlocked(UNDO_BLOCK_ID, null), [linkBlockers]);
+  // `showToast` registers it as the toast is shown; this only ends it.
+  useEffect(() => {
+    if (!undoArmed) return;
+    return () => linkBlockers.setBlocked(UNDO_BLOCK_ID, null);
+  }, [undoArmed, linkBlockers]);
+  // A link still resolving (its household switch is about to remount this view) goes first: the
+  // saved drop message is shown after the household note, not before it is lost to the remount.
+  // It stays imminent through the open phase until the Layout consumer has run (which sets the note).
+  const linkImminent =
+    linkState.link !== null &&
+    !linkState.parked &&
+    (linkState.phase === 'resolve' ||
+      (linkState.phase === 'open' && linkState.layoutDone !== linkState.linkId));
+  // Id of the toast showing the household note, so the drop message waits until it has ended.
+  const noticeToastIdRef = useRef(0);
+  useEffect(() => {
+    if (activeOutbox.hasDroppedNotice()) pendingDropNoticeRef.current = true;
+    // Mount-only on purpose: later drops arrive through the results subscription.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (toast && DROPPED_MESSAGES.has(toast.message)) {
+      pendingDropNoticeRef.current = false;
+      activeOutbox.clearDroppedNotice();
+      return;
+    }
+    // The household note goes first: the drop message waits while it is pending or on screen.
+    const noteUp = toast !== null && toast.id === noticeToastIdRef.current;
+    if (pendingDropNoticeRef.current && !toast?.action && linkNotice === null && !noteUp && !linkImminent) {
+      pendingDropNoticeRef.current = false;
+      showToast('error', FLUSH_DROPPED_MESSAGE);
+    }
+    // showToast and activeOutbox are recreated every render; the toast and the link are the triggers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toast, linkNotice, linkImminent]);
+
+  // The link's "Now showing <household>." note: shown after mount (so it is announced), once no
+  // Undo or Redo toast is armed, and over a standing error toast.
+  useEffect(() => {
+    if (linkNotice === null || toast?.action) return;
+    if (showToast('neutral', `Now showing ${linkNotice}.`, undefined, true)) {
+      noticeToastIdRef.current = toastIdRef.current;
+      pendingLinkStore.set({ notice: null });
+    }
+    // showToast is recreated every render; the note and the toast are the triggers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkNotice, toast]);
+
   const [isStale, setIsStale] = useState(false);
+  // Chore-link bookkeeping. Every list request takes a number from `loadCounterRef` when it starts;
+  // `lastFresh` is the newest fresh answer (chore ids) with the number of the request that made it,
+  // so a link judges only an answer from a request that started after the link could act.
+  const loadCounterRef = useRef(0);
+  const [lastFresh, setLastFresh] = useState<{ counter: number; ids: Set<number> } | null>(null);
+  const [linkRow, setLinkRow] = useState<LinkRow | null>(null);
+  // A new link clears the earlier row's ring and focus target (render-time adjustment).
+  if (linkRow !== null && linkRow.key !== linkState.linkId) setLinkRow(null);
+  // Keeps the newest answer: a request that finishes out of order never replaces a later one.
+  function recordFresh(counter: number, list: { id: number }[]) {
+    setLastFresh((prev) =>
+      prev && prev.counter > counter ? prev : { counter, ids: new Set(list.map((c) => c.id)) },
+    );
+  }
+  const linkDrainRef = useRef<number | null>(null);
+  const linkArmRef = useRef<{ linkId: number; counter: number } | null>(null);
+  const linkRequestedRef = useRef<number | null>(null);
+  const linkFocusedRef = useRef(false);
+  const linkScrolledRef = useRef<{ key: number; index: number } | null>(null);
+  // Chores deleted on this device, so a ringed chore the person deleted finishes its link silently.
+  const locallyDeletedRef = useRef(new Set<number>());
 
   // Stable order: the list is sorted once into `orderSnapshot` and only re-sorted on first load,
   // a stale-to-fresh load (snapshot taken from the cache), midnight / timezone change (via `key`),
@@ -483,10 +598,10 @@ export default function ChoresView({
   const refreshPausedRef = useRef(false);
   const revokedRef = useRef(false);
   // Assigned inside the mount effect (it needs `load`); the hook always calls the latest one.
-  const refreshRef = useRef<(ctx: { isUnchanged: () => boolean }) => Promise<RefreshResult>>(
+  const refreshRef = useRef<(ctx: { isUnchanged: () => boolean; link: boolean }) => Promise<RefreshResult>>(
     async () => 'done',
   );
-  const { acquireHold, releaseHold } = useChoreRefresh({
+  const { acquireHold, releaseHold, requestLink } = useChoreRefresh({
     refresh: (ctx) => refreshRef.current(ctx),
     intervalMs: refreshIntervalMs,
     outbox: activeOutbox,
@@ -538,23 +653,31 @@ export default function ChoresView({
   }
 
   // Returns true when the toast was shown, false when a standing error toast suppressed it.
-  function showToast(tone: ToastTone, message: string, action?: ToastAction): boolean {
+  // `overError` lets a neutral toast replace a standing error toast (only the link's household note does).
+  function showToast(tone: ToastTone, message: string, action?: ToastAction, overError = false): boolean {
     const current = toastRef.current;
-    if (tone === 'neutral' && current?.tone === 'error') return false;
+    if (tone === 'neutral' && current?.tone === 'error' && !overError) return false;
     clearUndo();
     releaseToastFocus();
     toastIdRef.current += 1;
     const next: ToastState = { id: toastIdRef.current, tone, message, ...(action && { action }) };
     toastRef.current = next;
     setToast(next);
+    // Registered now, not when the toast renders: the write's save block ends right after this call,
+    // and a household link must not slip through the gap before the effect above runs.
+    // Never after unmount: no effect would be left to end it.
+    if (action && mountedRef.current) linkBlockers.setBlocked(UNDO_BLOCK_ID, { kind: 'undo' });
+    else if (!action) linkBlockers.setBlocked(UNDO_BLOCK_ID, null);
     return true;
   }
 
   // Every write holds live refresh from its optimistic apply until the request settles, so a list
   // landing in between never replaces the optimistic or confirmed row.
+  // It is also a save block for a waiting link, held until the request settles (even if this view
+  // unmounts meanwhile), so a household switch never lands under an unsettled write.
   function mutate<T>(options: MutateOptions<T>) {
     acquireHold();
-    return runMutation(showToast, options).finally(releaseHold);
+    return trackWrite(linkBlockers, () => runMutation(showToast, options)).finally(releaseHold);
   }
 
   function dismissToast() {
@@ -576,7 +699,7 @@ export default function ChoresView({
   // still that one, so a record armed after the fetch began survives. No id never clears.
   function applyMergedList(list: ChoreWithVersion[], forToastId?: number) {
     clearUndoIfCurrent(forToastId);
-    const merged = mergePendingCreates(list, activeOutbox.getEntries());
+    const merged = mergePendingCreates(list, activeOutbox.getEntries(), getCurrentHouseholdId());
     setChores(merged);
     setHasLoaded(true);
     return merged;
@@ -655,6 +778,8 @@ export default function ChoresView({
       // A refresh also stops counting as current once any 403 (here or in refetchChores) revoked
       // the household, so it never re-applies or re-caches the revoked household's list.
       const isCurrent = () => connectivityGenRef.current === gen && !(refresh && revokedRef.current);
+      loadCounterRef.current += 1;
+      const loadNo = loadCounterRef.current;
       // The undo record this load started under: only that record may be cleared by its result.
       // A refresh passes none, so it never clears a live Undo (invariant 4).
       const startToastId = refresh ? undefined : undoRef.current?.toastId;
@@ -707,6 +832,7 @@ export default function ChoresView({
         opts.onBeforeFresh?.();
         const merged = applyMergedList(data.map(wireToChore), startToastId);
         setIsStale(false);
+        recordFresh(loadNo, data);
         // A form or conflict dialog must never outlive its chore (and leak the modal hold).
         const present = new Set(merged.map((c) => c.id));
         setEditingId((cur) => (cur != null && !present.has(cur) ? null : cur));
@@ -729,10 +855,31 @@ export default function ChoresView({
       }
     }
 
+    // A chore link's load while offline changes are queued: the answer only finds or judges the
+    // linked chore. It neither replaces the list on screen nor touches the cache (so queued changes
+    // do not visibly revert); a chore present only here is ringed once the queue has drained.
+    async function probeForLink(gen: number) {
+      loadCounterRef.current += 1;
+      const loadNo = loadCounterRef.current;
+      try {
+        const res = await apiFetch('/api/chores');
+        if (!res.ok) return;
+        const body = (await res.json()) as ApiResponse<ChoreWire[]>;
+        if (connectivityGenRef.current !== gen || revokedRef.current) return;
+        recordFresh(loadNo, body.data ?? []);
+      } catch {
+        // A failed probe keeps the link waiting; the next fresh load settles it.
+      }
+    }
+
     // Live refresh re-pull. It never bumps the generation, so a newer online/offline event still
     // wins (invariant 6). Same banner focus hand-off as a reconnect.
-    refreshRef.current = async ({ isUnchanged }) => {
+    refreshRef.current = async ({ isUnchanged, link }) => {
       if (refreshPausedRef.current || revokedRef.current) return 'done';
+      if (link && activeOutbox.getEntries().length > 0) {
+        await probeForLink(connectivityGenRef.current);
+        return 'done';
+      }
       const outcome = await load(connectivityGenRef.current, {
         mode: 'refresh',
         isUnchanged,
@@ -757,6 +904,8 @@ export default function ChoresView({
     // failure shows the amber Retry banner, not the offline one.
     async function handleOnline() {
       connectivityGenRef.current += 1;
+      // A pending link may ask for a fresh list again once back online.
+      linkRequestedRef.current = null;
       const gen = connectivityGenRef.current;
       await load(gen, {
         onBeforeFresh: () => {
@@ -1055,6 +1204,8 @@ export default function ChoresView({
   }
 
   function handleComplete(id: number, date: Date) {
+    // Read in the turn the request starts: a later switch must not change which household a queued change joins.
+    const householdId = getCurrentHouseholdId();
     const payload = { dateLastCompleted: date.toISOString() };
     const originalRow = chores.find((c) => c.id === id);
     const original = originalRow?.dateLastCompleted;
@@ -1098,7 +1249,7 @@ export default function ChoresView({
       },
       onNotFound: id > 0 ? () => removeChoreLocal(id) : undefined,
       onNetworkFailure: () => {
-        const entry = append({ type: 'complete', choreId: id, payload });
+        const entry = append({ type: 'complete', choreId: id, payload, householdId });
         const shown = showToast('neutral', OFFLINE_MESSAGE, beforePayload ? undoAction : undefined);
         if (shown && beforePayload && originalRow) {
           armUndo({
@@ -1117,6 +1268,8 @@ export default function ChoresView({
   }
 
   function handleDelete(id: number) {
+    locallyDeletedRef.current.add(id);
+    const householdId = getCurrentHouseholdId();
     const removed = chores.find((c) => c.id === id);
     // Never offer Undo for an unsaved (temp-id) chore.
     const beforePayload = removed && id > 0 ? toEditablePayload(removed) : null;
@@ -1139,12 +1292,13 @@ export default function ChoresView({
         });
       },
       onRollback: () => {
+        locallyDeletedRef.current.delete(id);
         if (!removed) return;
         setChores((prev) => (prev.some((c) => c.id === id) ? prev : [...prev, removed]));
       },
       notFoundAsSuccess: id > 0,
       onNetworkFailure: () => {
-        const entry = append({ type: 'delete', choreId: id });
+        const entry = append({ type: 'delete', choreId: id, householdId });
         const shown = showToast('neutral', OFFLINE_MESSAGE, beforePayload ? undoAction : undefined);
         if (shown && beforePayload) {
           armUndo({
@@ -1163,6 +1317,7 @@ export default function ChoresView({
   }
 
   function handleAddSubmit(input: Omit<Chore, 'id'>) {
+    const householdId = getCurrentHouseholdId();
     const tempId = -Date.now();
     const payload = toChorePayload(input);
     clearUndo();
@@ -1186,7 +1341,7 @@ export default function ChoresView({
         }),
       onRollback: () => removeChoreLocal(tempId),
       onNetworkFailure: () => {
-        append({ type: 'create', tempId, payload });
+        append({ type: 'create', tempId, payload, householdId });
         showToast('neutral', OFFLINE_MESSAGE);
       },
       successMessage: 'Chore added',
@@ -1202,6 +1357,7 @@ export default function ChoresView({
 
   // The edit itself, independent of the modal: also used by Redo after an offline cancel (no editingId).
   function applyEdit(id: number, input: Omit<Chore, 'id'>) {
+    const householdId = getCurrentHouseholdId();
     clearUndo();
     const existing = chores.find((c) => c.id === id);
     const beforePayload = existing && id > 0 ? toEditablePayload(existing) : null;
@@ -1256,7 +1412,7 @@ export default function ChoresView({
       onNotFound: id > 0 ? () => removeChoreLocal(id) : undefined,
       onConflict: () => setConflictChoreId(id),
       onNetworkFailure: () => {
-        const entry = append({ type: 'edit', choreId: id, baseVersion, payload });
+        const entry = append({ type: 'edit', choreId: id, baseVersion, payload, householdId });
         const shown = showToast('neutral', OFFLINE_MESSAGE, beforePayload ? undoAction : undefined);
         if (shown && beforePayload) {
           armUndo({
@@ -1312,7 +1468,8 @@ export default function ChoresView({
       }
       await Promise.allSettled(teardown);
     } finally {
-      window.location.assign('/');
+      const pending = pendingLinkStore.get().link;
+      window.location.assign(pending ? linkUrl(pending) : '/');
     }
   }
 
@@ -1344,6 +1501,160 @@ export default function ChoresView({
   }
 
   const focusSentinel = useCallback(() => focusTargetRef.current?.focus({ preventScroll: true }), []);
+
+  // ---- Chore link: find, ring, scroll to and focus the linked chore (Layout has cleared the filters) ----
+  const orderedShownIds = applyOrder(shownChores, orderSnapshot?.ids ?? []).map((c) => c.id);
+  const orderSignature = orderedShownIds.join(',');
+
+  function finishLink() {
+    pendingLinkStore.clear();
+    if (onLinkFinished) onLinkFinished();
+    else stripLinkParams();
+  }
+
+  // Asks for one fresh list per link (and again after reconnecting); offline, says so instead.
+  function needFreshList(linkId: number, shown: boolean) {
+    if (!navigator.onLine) {
+      // A ringed chore shows no connection line: it is only waiting for a fresh list.
+      if (!shown && !pendingLinkStore.get().listNeedsConnection) {
+        pendingLinkStore.set({ listNeedsConnection: true });
+      }
+      return;
+    }
+    if (linkRequestedRef.current !== linkId) {
+      linkRequestedRef.current = linkId;
+      requestLink();
+    }
+  }
+
+  // Says the chore is gone (once an Undo or Redo toast is not armed), then finishes the link.
+  function reportLinkedChoreGone() {
+    if (toastRef.current?.action) return;
+    if (!showToast('error', NOT_FOUND_MESSAGE)) return;
+    pendingLinkStore.set({ notice: null });
+    // Only a row still ringed for this link can hold the focus to hand off.
+    if (linkFocusedRef.current && linkRow !== null) focusSentinel();
+    linkFocusedRef.current = false;
+    setLinkRow(null);
+    finishLink();
+  }
+
+  useEffect(() => {
+    const { link, phase, waitingFor, linkId, layoutDone, shown } = linkState;
+    const eligible =
+      link !== null &&
+      link.choreId !== null &&
+      phase === 'open' &&
+      waitingFor === null &&
+      layoutDone === linkId &&
+      link.householdId === getCurrentHouseholdId();
+    if (!eligible) {
+      // A wait or a household change ends the arming: the link is judged only by loads started later.
+      linkArmRef.current = null;
+      return;
+    }
+    if (linkArmRef.current?.linkId !== linkId) {
+      linkArmRef.current = { linkId, counter: loadCounterRef.current };
+      linkRequestedRef.current = null;
+      linkDrainRef.current = null;
+    }
+    // Wait for a list: the mount load is already in flight.
+    if (!hasLoaded) return;
+    const choreId = link.choreId as number;
+    const found = chores.some((c) => c.id > 0 && c.id === choreId);
+
+    if (shown) {
+      if (found) {
+        if (!isStale) finishLink();
+        else needFreshList(linkId, shown);
+        return;
+      }
+      if (locallyDeletedRef.current.has(choreId)) {
+        setLinkRow(null);
+        finishLink();
+        return;
+      }
+      // The link is an external store; applying its decision to this view's state is the sync.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (!isStale) reportLinkedChoreGone();
+      return;
+    }
+
+    // After a switch the shared cache may hold the previous household: a cached hit does not count.
+    if (found && !(link.switched && isStale)) {
+      setLinkRow({ id: choreId, ring: true, key: linkId });
+      linkFocusedRef.current = false;
+      pendingLinkStore.set({ shown: true, listNeedsConnection: false });
+      if (!isStale) finishLink();
+      return;
+    }
+
+    const arm = linkArmRef.current;
+    if (lastFresh !== null && arm !== null && lastFresh.counter > arm.counter) {
+      if (lastFresh.ids.has(choreId)) {
+        // A chore the person deleted here finishes silently. Otherwise it is in the answer but not on
+        // screen (queued changes): once the queue has drained, ask for one list that is applied.
+        if (locallyDeletedRef.current.has(choreId)) {
+          finishLink();
+        } else if (activeOutbox.getEntries().length === 0 && linkDrainRef.current !== linkId) {
+          linkDrainRef.current = linkId;
+          requestLink();
+        }
+        return;
+      }
+      reportLinkedChoreGone();
+      return;
+    }
+    needFreshList(linkId, shown);
+    // finishLink and the helpers are recreated every render; the link, the list and the load state are the triggers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkState, chores, hasLoaded, isStale, lastFresh, online, toast]);
+
+  // Scroll to and focus the row once it is committed; after a re-sort scroll again while the ring is on.
+  const linkRowId = linkRow?.id ?? null;
+  const linkRowKey = linkRow?.key ?? null;
+  const linkRowRing = linkRow?.ring ?? false;
+  useEffect(() => {
+    if (linkRowId === null || linkRowKey === null) {
+      linkScrolledRef.current = null;
+      return;
+    }
+    const el = document.querySelector<HTMLElement>(`[data-chore-id="${linkRowId}"]`);
+    if (!el) return;
+    const index = orderedShownIds.indexOf(linkRowId);
+    const scrolled = linkScrolledRef.current;
+    const behavior = prefersReducedMotion() ? 'auto' : 'smooth';
+    if (scrolled === null || scrolled.key !== linkRowKey) {
+      linkScrolledRef.current = { key: linkRowKey, index };
+      el.scrollIntoView({ block: 'center', behavior });
+      el.focus({ preventScroll: true });
+      linkFocusedRef.current = true;
+    } else if (linkRowRing && scrolled.index !== index) {
+      scrolled.index = index;
+      el.scrollIntoView({ block: 'center', behavior });
+    }
+    // orderedShownIds is derived from orderSignature; the row and the order are the triggers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkRowId, linkRowKey, linkRowRing, orderSignature]);
+
+  // The first tap or key after the link removes only the ring; the focus target stays until focus leaves.
+  useEffect(() => {
+    if (!linkRowRing) return;
+    function removeRing() {
+      setLinkRow((cur) => (cur ? { ...cur, ring: false } : cur));
+    }
+    document.addEventListener('pointerdown', removeRing, true);
+    document.addEventListener('keydown', removeRing, true);
+    return () => {
+      document.removeEventListener('pointerdown', removeRing, true);
+      document.removeEventListener('keydown', removeRing, true);
+    };
+  }, [linkRowRing]);
+
+  function handleLinkRowBlur() {
+    linkFocusedRef.current = false;
+    setLinkRow(null);
+  }
   const handleScrollToTop = () => {
     window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     focusSentinel();
@@ -1368,6 +1679,7 @@ export default function ChoresView({
         className="h-0 w-0 overflow-hidden outline-none"
       />
       {showStrip && <StatusCountStrip counts={statusCounts} active={status} onSelect={handleStatusSelect} />}
+      <LinkAppLine belowStrip={showStrip} />
       {isStale &&
         (online ? (
           <StatusBanner
@@ -1412,7 +1724,7 @@ export default function ChoresView({
       </div>
       {/* Search result announcer: always mounted, a sibling of (not inside) the list's
           aria-live container below so list re-renders never double-announce. */}
-      <div role="status" aria-live="polite" className="sr-only">
+      <div role="status" aria-live="polite" data-testid="search-announcer" className="sr-only">
         {searchStatus}
       </div>
       {/* Stable aria-live region (DD5): the container stays mounted at all times
@@ -1463,6 +1775,9 @@ export default function ChoresView({
             onDelete={handleDelete}
             onEdit={setEditingId}
             onDialogOpenChange={handleRowDialogOpenChange}
+            highlight={linkRow}
+            linkNonce={linkState.linkId}
+            onHighlightBlur={handleLinkRowBlur}
           />
         )}
       </div>

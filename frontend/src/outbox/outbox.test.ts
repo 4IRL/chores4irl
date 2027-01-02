@@ -15,7 +15,7 @@ function jsonResponse(body: unknown, status = 200) {
 
 let liveOutboxes: Outbox[] = [];
 function createOutbox(fetchImpl: typeof fetch): Outbox {
-  const instance = createOutboxReal(fetchImpl);
+  const instance = createOutboxReal(fetchImpl, { getCurrentHouseholdId: () => 1 });
   liveOutboxes.push(instance);
   return instance;
 }
@@ -37,7 +37,7 @@ describe('append', () => {
     const fetchImpl = vi.fn();
     const outbox = createOutbox(fetchImpl);
 
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
 
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(outbox.getEntries()).toHaveLength(1);
@@ -47,7 +47,7 @@ describe('append', () => {
   it('persists the queue to localStorage after every append', () => {
     const outbox = createOutbox(vi.fn());
 
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
 
     const stored = JSON.parse(localStorage.getItem('outbox-v1') ?? '[]');
     expect(stored).toHaveLength(1);
@@ -57,7 +57,7 @@ describe('append', () => {
   it('restores the previously-persisted queue when re-instantiated (simulated reload)', () => {
     vi.stubGlobal('navigator', { ...navigator, onLine: false });
     const first = createOutbox(vi.fn());
-    first.append({ type: 'delete', choreId: 1 });
+    first.append({ householdId: 1, type: 'delete', choreId: 1 });
 
     const second = createOutbox(vi.fn());
 
@@ -75,8 +75,8 @@ describe('flush', () => {
       return jsonResponse({ success: true, data: null });
     });
     const outbox = createOutbox(fetchImpl);
-    outbox.append({ type: 'delete', choreId: 1 });
-    outbox.append({ type: 'delete', choreId: 2 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 2 });
 
     window.dispatchEvent(new Event('online'));
     await vi.waitFor(() => expect(calls).toHaveLength(2));
@@ -87,7 +87,7 @@ describe('flush', () => {
   it('removes a successfully replayed entry from the queue and from localStorage', async () => {
     const fetchImpl = vi.fn(() => jsonResponse({ success: true, data: null }));
     const outbox = createOutbox(fetchImpl);
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
 
     await outbox.flush();
 
@@ -101,8 +101,8 @@ describe('flush', () => {
       return jsonResponse({ success: true, data: null });
     });
     const outbox = createOutbox(fetchImpl);
-    outbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: chorePayload });
-    outbox.append({ type: 'delete', choreId: 2 });
+    outbox.append({ householdId: 1, type: 'edit', choreId: 1, baseVersion: 1, payload: chorePayload });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 2 });
 
     const results = await outbox.flush();
 
@@ -114,7 +114,7 @@ describe('flush', () => {
   it('treats a 404 on a delete replay as success (goal state already holds)', async () => {
     const fetchImpl = vi.fn(() => jsonResponse({ success: false, error: 'not found' }, 404));
     const outbox = createOutbox(fetchImpl);
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
 
     const results = await outbox.flush();
 
@@ -128,8 +128,8 @@ describe('flush', () => {
       return jsonResponse({ success: true, data: null });
     });
     const outbox = createOutbox(fetchImpl);
-    outbox.append({ type: 'delete', choreId: 1 });
-    outbox.append({ type: 'delete', choreId: 2 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 2 });
 
     const results = await outbox.flush();
 
@@ -144,8 +144,8 @@ describe('flush', () => {
       return jsonResponse({ success: true, data: null });
     });
     const outbox = createOutbox(fetchImpl);
-    outbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: chorePayload });
-    outbox.append({ type: 'delete', choreId: 2 });
+    outbox.append({ householdId: 1, type: 'edit', choreId: 1, baseVersion: 1, payload: chorePayload });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 2 });
 
     const results = await outbox.flush();
 
@@ -165,8 +165,8 @@ describe('flush', () => {
         return jsonResponse({ success: true, data: null });
       });
       const outbox = createOutbox(fetchImpl);
-      outbox.append({ type: 'delete', choreId: 1 });
-      outbox.append({ type: 'delete', choreId: 2 });
+      outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
+      outbox.append({ householdId: 1, type: 'delete', choreId: 2 });
 
       const results = await outbox.flush();
 
@@ -180,8 +180,8 @@ describe('flush', () => {
   it('keeps the entry and stops the pass on a 2xx with a non-JSON body without throwing', async () => {
     const fetchImpl = vi.fn(() => Promise.resolve(new Response('<html>oops</html>', { status: 200 })));
     const outbox = createOutbox(fetchImpl);
-    outbox.append({ type: 'delete', choreId: 1 });
-    outbox.append({ type: 'delete', choreId: 2 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 2 });
 
     const results = await outbox.flush();
 
@@ -194,7 +194,7 @@ describe('flush', () => {
   it('removes a 404 on an edit entry and reports status 404', async () => {
     const fetchImpl = vi.fn(() => jsonResponse({ success: false }, 404));
     const outbox = createOutbox(fetchImpl);
-    outbox.append({ type: 'edit', choreId: 1, baseVersion: 1, payload: chorePayload });
+    outbox.append({ householdId: 1, type: 'edit', choreId: 1, baseVersion: 1, payload: chorePayload });
 
     const results = await outbox.flush();
 
@@ -204,12 +204,27 @@ describe('flush', () => {
 
   it('flushes immediately at construction time when already online with a persisted queue', async () => {
     const seed = createOutbox(vi.fn());
-    seed.append({ type: 'delete', choreId: 1 });
+    seed.append({ householdId: 1, type: 'delete', choreId: 1 });
 
     const fetchImpl = vi.fn(() => jsonResponse({ success: true, data: null }));
     createOutbox(fetchImpl);
 
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+  });
+
+  it('still builds and stamps entries in memory when the stamping write throws', () => {
+    localStorage.setItem(
+      'outbox-v1',
+      JSON.stringify([{ id: 'c1', type: 'delete', choreId: 5, createdAt: '2026-06-01T00:00:00.000Z' }]),
+    );
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('navigator', { ...navigator, onLine: false });
+    const outbox = createOutbox(vi.fn());
+    expect(outbox.getEntries()).toHaveLength(1);
+    expect(outbox.getEntries()[0].householdId).toBe(1);
   });
 
   it('replays legacy persisted entries carrying details/longTermTask verbatim and clears them', async () => {
@@ -251,7 +266,7 @@ describe('flush', () => {
       return Promise.reject(new Error('ack lost'));
     });
     const outbox = createOutbox(fetchImpl);
-    outbox.append({ type: 'create', tempId: -1, payload: chorePayload });
+    outbox.append({ householdId: 1, type: 'create', tempId: -1, payload: chorePayload });
 
     await outbox.flush();
     await outbox.flush();
@@ -264,7 +279,7 @@ describe('flush', () => {
   it('notifies result subscribers with each entry outcome once a flush completes', async () => {
     const fetchImpl = vi.fn(() => jsonResponse({ success: true, data: { id: 42 } }));
     const outbox = createOutbox(fetchImpl);
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
     const received: unknown[] = [];
     const unsubscribe = outbox.subscribeResults((results) => received.push(...results));
 

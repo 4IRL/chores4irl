@@ -84,7 +84,7 @@ async function notify(listeners: Set<() => void>) {
 function setup(
   options: {
     intervalMs?: number;
-    refresh?: (ctx: { isUnchanged: () => boolean }) => Promise<RefreshResult>;
+    refresh?: (ctx: { isUnchanged: () => boolean; link: boolean }) => Promise<RefreshResult>;
   } = {},
 ) {
   const { state, outbox } = fakeOutbox();
@@ -384,5 +384,89 @@ describe('useChoreRefresh', () => {
       gate.resolve('deferred');
     });
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useChoreRefresh requestLink', () => {
+  const linkFlag = (refresh: ReturnType<typeof setup>['refresh']) =>
+    refresh.mock.calls.map(([ctx]) => ctx.link);
+
+  it('refreshes at once with link set, and ordinary refreshes carry link false', async () => {
+    const { refresh, hook } = setup();
+    await act(async () => {
+      hook.result.current.requestLink();
+    });
+    expect(linkFlag(refresh)).toEqual([true]);
+    await focusWindow();
+    expect(linkFlag(refresh)).toEqual([true, false]);
+  });
+
+  it('skips the queued-entries gate, where an ordinary refresh is gated', async () => {
+    const { refresh, state, hook } = setup();
+    state.entries = [queuedEntry];
+    await focusWindow();
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () => {
+      hook.result.current.requestLink();
+    });
+    expect(linkFlag(refresh)).toEqual([true]);
+  });
+
+  it('still waits for a hold, then runs once on the last release', async () => {
+    const { refresh, hook } = setup();
+    act(() => {
+      hook.result.current.acquireHold();
+    });
+    await act(async () => {
+      hook.result.current.requestLink();
+    });
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () => {
+      hook.result.current.releaseHold();
+    });
+    expect(linkFlag(refresh)).toEqual([true]);
+  });
+
+  it('still waits for a flush in progress, then runs when it ends', async () => {
+    const { refresh, state, hook } = setup();
+    state.flushing = true;
+    await act(async () => {
+      hook.result.current.requestLink();
+    });
+    expect(refresh).not.toHaveBeenCalled();
+    state.flushing = false;
+    await notify(state.flushingListeners);
+    expect(linkFlag(refresh)).toEqual([true]);
+  });
+
+  it('waits out an in-flight refresh and then starts its own with link set', async () => {
+    const gate = deferred<RefreshResult>();
+    const { refresh, hook } = setup({ refresh: () => gate.promise });
+    await focusWindow();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      hook.result.current.requestLink();
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      gate.resolve('done');
+    });
+    expect(linkFlag(refresh)).toEqual([false, true]);
+  });
+
+  it('makes no call while offline', async () => {
+    vi.stubGlobal('navigator', { ...navigator, onLine: false });
+    const { refresh, hook } = setup();
+    await act(async () => {
+      hook.result.current.requestLink();
+    });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('keeps requestLink stable across re-renders', () => {
+    const { hook } = setup();
+    const first = hook.result.current.requestLink;
+    hook.rerender();
+    expect(hook.result.current.requestLink).toBe(first);
   });
 });

@@ -20,7 +20,7 @@ function deferred<T>() {
 
 let live: Outbox[] = [];
 function createOutbox(fetchImpl: typeof fetch): Outbox {
-  const instance = createOutboxReal(fetchImpl);
+  const instance = createOutboxReal(fetchImpl, { getCurrentHouseholdId: () => 1 });
   live.push(instance);
   return instance;
 }
@@ -43,7 +43,7 @@ describe('remove', () => {
     const outbox = createOutbox(fetchImpl);
     const listener = vi.fn();
     outbox.subscribe(listener);
-    const entry = outbox.append({ type: 'delete', choreId: 1 });
+    const entry = outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
     listener.mockClear();
 
     expect(outbox.remove(entry.id)).toBe(true);
@@ -56,7 +56,7 @@ describe('remove', () => {
 
   it('returns false for an unknown id and does not notify', () => {
     const outbox = createOutbox(vi.fn());
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
     const listener = vi.fn();
     outbox.subscribe(listener);
 
@@ -69,7 +69,7 @@ describe('remove', () => {
     const gate = deferred<Response>();
     const fetchImpl = vi.fn(() => gate.promise);
     const outbox = createOutbox(fetchImpl as unknown as typeof fetch);
-    const entry = outbox.append({ type: 'delete', choreId: 1 });
+    const entry = outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
 
     const flushing = outbox.flush();
     expect(outbox.remove(entry.id)).toBe(false);
@@ -86,7 +86,7 @@ describe('remove', () => {
     let call = 0;
     const fetchImpl = vi.fn(() => gates[call++].promise);
     const outbox = createOutbox(fetchImpl as unknown as typeof fetch);
-    const entry = outbox.append({ type: 'delete', choreId: 1 });
+    const entry = outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
 
     const first = outbox.flush();
     const second = outbox.flush();
@@ -108,8 +108,8 @@ describe('remove', () => {
     const gate = deferred<Response>();
     const fetchImpl = vi.fn(() => gate.promise);
     const outbox = createOutbox(fetchImpl as unknown as typeof fetch);
-    outbox.append({ type: 'delete', choreId: 1 });
-    const later = outbox.append({ type: 'delete', choreId: 2 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
+    const later = outbox.append({ householdId: 1, type: 'delete', choreId: 2 });
 
     const flushing = outbox.flush();
     expect(outbox.remove(later.id)).toBe(true);
@@ -123,6 +123,7 @@ describe('remove', () => {
   it('a 410 to a queued create removes the entry and reports a dropped error', async () => {
     const outbox = createOutbox(vi.fn(() => jsonResponse({ success: false }, 410)));
     outbox.append({
+      householdId: 1,
       type: 'create',
       tempId: -1,
       payload: {
@@ -146,7 +147,7 @@ describe('result listener entry state', () => {
   async function entriesSeenByListener(response: () => Promise<Response>) {
     localStorage.clear();
     const outbox = createOutbox(vi.fn(response));
-    outbox.append({ type: 'delete', choreId: 1 });
+    outbox.append({ householdId: 1, type: 'delete', choreId: 1 });
     let seen: number | undefined;
     outbox.subscribeResults((_results: FlushResult[]) => {
       seen = outbox.getEntries().length;

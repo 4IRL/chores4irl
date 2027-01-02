@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { createOutbox } from './outbox';
 import { useOutbox } from './useOutbox';
+import { setCurrentHouseholdId } from '../utils/api';
 
 beforeEach(() => {
   localStorage.clear();
+  setCurrentHouseholdId(1);
   vi.stubGlobal('navigator', { ...navigator, onLine: true });
 });
 
@@ -20,7 +22,7 @@ describe('useOutbox', () => {
     expect(result.current.entries).toHaveLength(0);
 
     act(() => {
-      result.current.append({ type: 'delete', choreId: 1 });
+      result.current.append({ householdId: 1, type: 'delete', choreId: 1 });
     });
 
     expect(result.current.entries).toHaveLength(1);
@@ -35,7 +37,7 @@ describe('useOutbox', () => {
     const { result } = renderHook(() => useOutbox(instance));
 
     act(() => {
-      result.current.append({ type: 'delete', choreId: 1 });
+      result.current.append({ householdId: 1, type: 'delete', choreId: 1 });
     });
     expect(result.current.entries).toHaveLength(1);
 
@@ -52,7 +54,7 @@ describe('useOutbox', () => {
     const { result } = renderHook(() => useOutbox(instance));
     let id = '';
     act(() => {
-      id = result.current.append({ type: 'delete', choreId: 1 }).id;
+      id = result.current.append({ householdId: 1, type: 'delete', choreId: 1 }).id;
     });
     expect(result.current.entries).toHaveLength(1);
     let removed = false;
@@ -73,7 +75,7 @@ describe('useOutbox', () => {
     const { result } = renderHook(() => useOutbox(instance, onFlushResults));
 
     act(() => {
-      result.current.append({ type: 'delete', choreId: 1 });
+      result.current.append({ householdId: 1, type: 'delete', choreId: 1 });
     });
     await act(async () => {
       await result.current.flush();

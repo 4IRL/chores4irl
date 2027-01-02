@@ -18,13 +18,15 @@ type RefreshControls = {
   runPending: () => void;
   acquireHold: () => void;
   releaseHold: () => void;
+  requestLink: () => void;
 };
 
 export function useChoreRefresh(options: {
-  refresh: (ctx: { isUnchanged: () => boolean }) => Promise<RefreshResult>;
+  // `link` is true for a chore-link request: it skips only the queued-entries gate (never a hold or a flush).
+  refresh: (ctx: { isUnchanged: () => boolean; link: boolean }) => Promise<RefreshResult>;
   intervalMs: number;
   outbox: RefreshOutbox;
-}): { acquireHold: () => void; releaseHold: () => void } {
+}): { acquireHold: () => void; releaseHold: () => void; requestLink: () => void } {
   const { refresh, intervalMs, outbox } = options;
 
   const refreshRef = useRef(refresh);
@@ -38,14 +40,16 @@ export function useChoreRefresh(options: {
   const pendingRef = useRef(false);
   const inFlightRef = useRef(false);
   const disposedRef = useRef(false);
+  // A chore link wants a load that started after it arrived: it waits out an in-flight refresh.
+  const linkPendingRef = useRef(false);
 
   // Built once and reading only refs, so the functions are stable and need no dependency arrays.
   const [controls] = useState<RefreshControls>(() => {
-    function gated(): boolean {
+    function gated(link: boolean): boolean {
       return (
         holdCountRef.current > 0 ||
         outboxRef.current.isFlushing() ||
-        outboxRef.current.getEntries().length > 0
+        (!link && outboxRef.current.getEntries().length > 0)
       );
     }
 
@@ -56,18 +60,21 @@ export function useChoreRefresh(options: {
 
     function trigger() {
       if (disposedRef.current) return;
+      const link = linkPendingRef.current;
       if (document.visibilityState !== 'visible' || !navigator.onLine) return;
-      if (gated()) {
+      if (gated(link)) {
         pendingRef.current = true;
         return;
       }
       if (inFlightRef.current) return;
       inFlightRef.current = true;
+      linkPendingRef.current = false;
       const epoch = epochRef.current;
       let pull: Promise<RefreshResult>;
       try {
         pull = refreshRef.current({
           isUnchanged: () => epochRef.current === epoch && holdCountRef.current === 0,
+          link,
         });
       } catch {
         settle();
@@ -82,10 +89,19 @@ export function useChoreRefresh(options: {
     // A pending trigger waits out an in-flight refresh (it re-runs from settle), so a gate that
     // clears mid-flight still gets its re-pull.
     function runPending() {
-      if (pendingRef.current && !gated() && !inFlightRef.current) {
+      if (
+        (pendingRef.current || linkPendingRef.current) &&
+        !gated(linkPendingRef.current) &&
+        !inFlightRef.current
+      ) {
         pendingRef.current = false;
         trigger();
       }
+    }
+
+    function requestLink() {
+      linkPendingRef.current = true;
+      trigger();
     }
 
     function acquireHold() {
@@ -98,7 +114,7 @@ export function useChoreRefresh(options: {
       runPending();
     }
 
-    return { trigger, runPending, acquireHold, releaseHold };
+    return { trigger, runPending, acquireHold, releaseHold, requestLink };
   });
 
   useEffect(() => {
@@ -143,5 +159,9 @@ export function useChoreRefresh(options: {
     };
   }, [intervalMs, outbox, controls]);
 
-  return { acquireHold: controls.acquireHold, releaseHold: controls.releaseHold };
+  return {
+    acquireHold: controls.acquireHold,
+    releaseHold: controls.releaseHold,
+    requestLink: controls.requestLink,
+  };
 }

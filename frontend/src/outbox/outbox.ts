@@ -1,6 +1,12 @@
 import type { ApiResponse } from '@customTypes/SharedTypes';
+import { getCurrentHouseholdId } from '../utils/api';
 
 const STORAGE_KEY = 'outbox-v1';
+const DROPPED_NOTICE_KEY = 'outbox-dropped-notice-v1';
+const NOT_A_MEMBER_ERROR = 'Not a member of this household';
+
+/** Where the queue learns the current household (stamping entries queued before households were recorded). */
+export type HouseholdSource = { getCurrentHouseholdId: () => number | null };
 
 export type ChorePayload = {
   name: string;
@@ -12,7 +18,14 @@ export type ChorePayload = {
 };
 
 export type OutboxEntry =
-  | { id: string; type: 'create'; payload: ChorePayload; tempId: number; createdAt: string }
+  | {
+      id: string;
+      type: 'create';
+      payload: ChorePayload;
+      tempId: number;
+      createdAt: string;
+      householdId?: number;
+    }
   | {
       id: string;
       type: 'edit';
@@ -20,6 +33,7 @@ export type OutboxEntry =
       choreId: number;
       baseVersion: number;
       createdAt: string;
+      householdId?: number;
     }
   | {
       id: string;
@@ -27,16 +41,19 @@ export type OutboxEntry =
       payload: { dateLastCompleted: string };
       choreId: number;
       createdAt: string;
+      householdId?: number;
     }
-  | { id: string; type: 'delete'; choreId: number; createdAt: string };
+  | { id: string; type: 'delete'; choreId: number; createdAt: string; householdId?: number };
+
+type NewEntryOf<T extends OutboxEntry['type']> = Omit<
+  Extract<OutboxEntry, { type: T }>,
+  'id' | 'createdAt' | 'householdId'
+> & { householdId: number | null };
 
 export type NewOutboxEntry =
-  | Omit<Extract<OutboxEntry, { type: 'create' }>, 'id' | 'createdAt'>
-  | Omit<Extract<OutboxEntry, { type: 'edit' }>, 'id' | 'createdAt'>
-  | Omit<Extract<OutboxEntry, { type: 'complete' }>, 'id' | 'createdAt'>
-  | Omit<Extract<OutboxEntry, { type: 'delete' }>, 'id' | 'createdAt'>;
+  NewEntryOf<'create'> | NewEntryOf<'edit'> | NewEntryOf<'complete'> | NewEntryOf<'delete'>;
 
-export type FlushOutcome = 'success' | 'conflict' | 'dropped-not-found' | 'error';
+export type FlushOutcome = 'success' | 'conflict' | 'dropped-not-found' | 'dropped-not-member' | 'error';
 
 export type FlushResult = {
   entry: OutboxEntry;
@@ -65,6 +82,9 @@ export type Outbox = {
   isFlushing: () => boolean;
   /** Called on the false-to-true and true-to-false edges of isFlushing(). */
   subscribeFlushing: (listener: () => void) => () => void;
+  /** True while a "couldn't be synced" notice for a lost-membership drop is saved and not yet shown. */
+  hasDroppedNotice: () => boolean;
+  clearDroppedNotice: () => void;
   dispose: () => void;
 };
 
@@ -108,8 +128,57 @@ function loadEntries(): OutboxEntry[] {
   }
 }
 
-export function createOutbox(fetchImpl: typeof fetch = fetch): Outbox {
-  let entries: OutboxEntry[] = loadEntries();
+function saveDroppedNotice() {
+  try {
+    localStorage.setItem(DROPPED_NOTICE_KEY, '1');
+  } catch {
+    // Storage unavailable: the notice is then only shown to a listening list.
+  }
+}
+
+function hasDroppedNotice(): boolean {
+  try {
+    return localStorage.getItem(DROPPED_NOTICE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function clearDroppedNotice() {
+  try {
+    localStorage.removeItem(DROPPED_NOTICE_KEY);
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+async function isNotMemberBody(res: Response): Promise<boolean> {
+  try {
+    const body = (await res.json()) as { error?: unknown };
+    return body?.error === NOT_A_MEMBER_ERROR;
+  } catch {
+    return false;
+  }
+}
+
+export function createOutbox(
+  fetchImpl: typeof fetch = fetch,
+  households: HouseholdSource = { getCurrentHouseholdId },
+): Outbox {
+  // Every stored entry, including ones with no household yet (kept in storage, invisible to callers).
+  let stored: OutboxEntry[] = loadEntries();
+  const currentHousehold = households.getCurrentHouseholdId();
+  if (currentHousehold != null && stored.some((e) => e.householdId == null)) {
+    stored = stored.map((e) => (e.householdId == null ? { ...e, householdId: currentHousehold } : e));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    } catch (error) {
+      // Stamping is best effort: keep the stamped entries in memory and carry on.
+      console.warn('outbox: could not save household stamps', error);
+    }
+  }
+  // The visible queue: entries whose household is known. A new array on every change (store snapshot).
+  let entries: OutboxEntry[] = stored.filter((e) => e.householdId != null);
   const listeners = new Set<() => void>();
   const resultListeners = new Set<(results: FlushResult[]) => void>();
   // A depth counter, not a boolean: online events and callers can start overlapping passes.
@@ -117,7 +186,8 @@ export function createOutbox(fetchImpl: typeof fetch = fetch): Outbox {
   const flushingListeners = new Set<() => void>();
 
   function persist() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+    entries = stored.filter((e) => e.householdId != null);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
   }
 
   function notify() {
@@ -129,18 +199,20 @@ export function createOutbox(fetchImpl: typeof fetch = fetch): Outbox {
   }
 
   function removeEntry(id: string) {
-    entries = entries.filter((e) => e.id !== id);
+    stored = stored.filter((e) => e.id !== id);
     persist();
     notify();
   }
 
   function append(partial: NewOutboxEntry): OutboxEntry {
+    const { householdId, ...rest } = partial;
     const entry = {
-      ...partial,
+      ...rest,
+      ...(householdId != null ? { householdId } : {}),
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
     } as OutboxEntry;
-    entries = [...entries, entry];
+    stored = [...stored, entry];
     persist();
     notify();
     return entry;
@@ -186,7 +258,15 @@ export function createOutbox(fetchImpl: typeof fetch = fetch): Outbox {
 
   // Sends one entry; returns true to continue to the next entry, false to stop the pass.
   async function sendEntry(entry: OutboxEntry, results: FlushResult[]): Promise<boolean> {
-    const { url, init } = toRequest(entry);
+    const { url, init: baseInit } = toRequest(entry);
+    // Plain fetch, never apiFetch: that overwrites the header with the current household.
+    const init: RequestInit = {
+      ...baseInit,
+      headers: {
+        ...(baseInit.headers as Record<string, string> | undefined),
+        'X-Household-Id': String(entry.householdId),
+      },
+    };
     let res: Response;
     try {
       res = await fetchImpl(url, init);
@@ -203,6 +283,12 @@ export function createOutbox(fetchImpl: typeof fetch = fetch): Outbox {
     }
     if (status === 404 && entry.type === 'delete') {
       results.push({ entry, outcome: 'dropped-not-found', status });
+      removeEntry(entry.id);
+      return true;
+    }
+    if (status === 403 && (await isNotMemberBody(res))) {
+      results.push({ entry, outcome: 'dropped-not-member', status });
+      saveDroppedNotice();
       removeEntry(entry.id);
       return true;
     }
@@ -277,6 +363,8 @@ export function createOutbox(fetchImpl: typeof fetch = fetch): Outbox {
     subscribeResults,
     isFlushing,
     subscribeFlushing,
+    hasDroppedNotice,
+    clearDroppedNotice,
     dispose,
   };
 }

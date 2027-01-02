@@ -415,10 +415,10 @@ describe('ChoresView status filter', () => {
       stubFetch();
       renderView();
       await loaded();
-      expect(screen.getByRole('status')).toHaveTextContent('');
+      expect(screen.getByTestId('search-announcer')).toHaveTextContent('');
 
       await user.click(segment('Show 2 overdue chores'));
-      expect(screen.getByRole('status')).toHaveTextContent('2 of 5 chores · overdue');
+      expect(screen.getByTestId('search-announcer')).toHaveTextContent('2 of 5 chores · overdue');
     });
 
     it('reads the empty message when nothing matches', async () => {
@@ -429,7 +429,7 @@ describe('ChoresView status filter', () => {
       await user.click(segment('Show 1 chore due soon'));
       await user.type(screen.getByLabelText('Search chores'), 'x');
 
-      expect(screen.getByRole('status')).toHaveTextContent('No chores due soon match “x”.');
+      expect(screen.getByTestId('search-announcer')).toHaveTextContent('No chores due soon match “x”.');
     });
   });
 

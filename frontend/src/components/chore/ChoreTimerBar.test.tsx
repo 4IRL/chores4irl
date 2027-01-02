@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ChoreTimerBar from './ChoreTimerBar';
 import type { Chore } from '@customTypes/SharedTypes';
@@ -412,6 +412,55 @@ describe('ChoreTimerBar', () => {
       const bar = renderBar('ios');
       dragBar(bar, 200, 70);
       expect(screen.getByTestId('delete-icon-preview')).toBeEnabled();
+    });
+  });
+
+  describe('chore link nonce', () => {
+    function stubBarWidth() {
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return { width: this.dataset.testid === 'chore-bar' ? 320 : 0 } as DOMRect;
+      });
+    }
+
+    function bar(linkNonce: number) {
+      return (
+        <ChoreTimerBar
+          chore={chore}
+          day={new Date('2026-07-01T00:00:00.000Z')}
+          householdTimezone="UTC"
+          isSimulating={false}
+          swipeStyle="ios"
+          onComplete={vi.fn()}
+          onDelete={vi.fn()}
+          onEdit={vi.fn()}
+          linkNonce={linkNonce}
+        />
+      );
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('closes a swiped-open row when a new link arrives, and leaves a closed row alone', async () => {
+      stubBarWidth();
+      stubPointer(true);
+      const { rerender } = render(bar(1));
+      dragBar(screen.getByTestId('chore-bar'), 200, 70);
+      expect(screen.getByTestId('delete-icon-preview')).toBeEnabled();
+
+      // Same nonce: stays open.
+      rerender(bar(1));
+      expect(screen.getByTestId('delete-icon-preview')).toBeEnabled();
+
+      rerender(bar(2));
+      await waitFor(() => expect(screen.getByTestId('delete-icon-preview')).toBeDisabled());
+
+      // A further new link with the row already closed does nothing.
+      rerender(bar(3));
+      expect(screen.getByTestId('delete-icon-preview')).toBeDisabled();
     });
   });
 
