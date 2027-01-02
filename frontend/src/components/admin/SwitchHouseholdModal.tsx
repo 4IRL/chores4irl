@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useMemo, useState } from 'react';
+import LinkWaitingNotice from '../common/LinkWaitingNotice';
 
 type Membership = {
   householdId: number;
@@ -46,6 +47,7 @@ export default function SwitchHouseholdModal({
         <h3 id="switch-household-modal-title" className="text-white font-semibold text-lg mb-4">
           Switch Household
         </h3>
+        <LinkWaitingNotice />
         <input
           type="text"
           aria-label="Search households"

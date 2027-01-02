@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useState } from 'react';
 import FormField from '../form/FormField';
+import LinkWaitingNotice from '../common/LinkWaitingNotice';
 import TimezoneSelect from '../form/TimezoneSelect';
 
 export type AddMemberInput = {
@@ -52,6 +53,7 @@ export default function AddMemberModal({
         <h3 id="add-member-modal-title" className="text-white font-semibold text-lg mb-4">
           Add Member
         </h3>
+        <LinkWaitingNotice />
         {error && (
           <p className="text-red-400 text-sm mb-3" role="alert">
             {error}
